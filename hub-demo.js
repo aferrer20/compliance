@@ -33,18 +33,29 @@
     ['credit_app', 'Credit application', 'financial', false, 12], ['trade_refs', 'Trade references', 'financial', false, 12],
     ['coi', 'Certificate of insurance', 'insurance', false, 12], ['leases', 'Signed lease or hosting contract', 'site', false, null],
     ['dcAttest', 'Data center attestation (signed by the operator)', 'site', false, 12], ['eus', 'Signed End-User Statement (OEM template)', 'end_use', false, null],
-    ['export_cert', 'Export compliance certificate or end-use certificate', 'end_use', false, 12], ['counsel', 'Other compliance documents', 'documents', false, null]
-  ].map(function (r) { return { key: r[0], label: r[1], category: r[2], restricted: r[3], validity_months: r[4] }; });
+    ['export_cert', 'Export compliance certificate or end-use certificate', 'end_use', false, 12], ['counsel', 'Other compliance documents', 'documents', false, null],
+    // signed OEM forms: produced from the questionnaire and signed in the hub, not uploaded
+    ['dell_kyc', 'Dell KYC questionnaire (signed)', 'end_use', false, 12, 'dell-kyc'], ['lenovo_euc', 'Lenovo end user certification (signed)', 'end_use', false, 12, 'lenovo-euc'],
+    ['lenovo_dca', 'Lenovo data centre attestation (signed by the site)', 'site', false, 12, 'lenovo-dca'], ['smc_eus', 'Supermicro end use and user statement (signed, per PO)', 'end_use', false, null, 'smc-eus'],
+    ['smc_aic_hq', 'Supermicro advanced IC headquarters certification (signed)', 'end_use', false, 12, 'smc-aic-hq'], ['smc_dca', 'Supermicro data center attestation (signed by the operator)', 'site', false, 12, 'smc-dca'],
+    ['aivres_dd', 'Aivres due diligence questionnaire (signed)', 'end_use', false, 12, 'aivres-dd'], ['aivres_eus', 'Aivres end user and use statement (signed)', 'end_use', false, 12, 'aivres-eus'],
+    ['giga_soa', 'Giga Computing statement of assurance (signed)', 'end_use', false, 12, 'giga-soa']
+  ].map(function (r) { return { key: r[0], label: r[1], category: r[2], restricted: r[3], validity_months: r[4], form: r[5] || null }; });
+  var Q = window.HUB_QUESTIONS || null;   // the questionnaire is served by the hub function; the preview loads a copy
 
-  // OEMs and partners from our ecosystem. Their document requirements here are placeholders to confirm.
-  function oem(slug, name, kind, docs, cats, regions, lines, partner) {
+  // OEMs and partners from our ecosystem. Dell, Lenovo, Supermicro, Aivres and Giga use their own forms (supplied Dec 9);
+  // the others' requirements are placeholders to confirm.
+  function oem(slug, name, kind, docs, cats, regions, lines, partner, screenings) {
     return { id: 'oem-' + slug, slug: slug, name: name, kind: kind, required_docs: docs, required_categories: cats, regions: regions, product_lines: lines,
+      required_screenings: screenings || [], confirmed: ['dell', 'lenovo', 'supermicro', 'aivres', 'giga'].indexOf(slug) >= 0,
       release_contact: 'compliance@' + slug + '.example', release_channel: 'secure_link', partner_of: partner || null, active: true };
   }
   var OEMS = [
-    oem('dell', 'Dell Technologies', 'oem', ['registrations', 'eus', 'ownershipDoc'], ['entity', 'ownership', 'end_use', 'site', 'screening'], ['US', 'CA'], ['PowerEdge XE', 'NVIDIA HGX']),
-    oem('supermicro', 'Supermicro', 'oem', ['registrations', 'eus'], ['entity', 'end_use', 'site', 'screening'], ['US', 'EU', 'APAC'], ['GPU SuperServer', 'NVIDIA HGX', 'GB200 NVL72']),
-    oem('lenovo', 'Lenovo', 'oem', ['registrations', 'eus'], ['entity', 'end_use', 'screening'], ['US', 'EU', 'APAC'], ['ThinkSystem SR680a']),
+    oem('dell', 'Dell Technologies', 'oem', Q ? ['registrations', 'ownershipDoc', 'dell_kyc'] : ['registrations', 'eus', 'ownershipDoc'], ['entity', 'ownership', 'end_use', 'site', 'screening'], ['US', 'CA'], ['PowerEdge XE', 'NVIDIA HGX'], null, Q && window.HUB_SCREENING ? ['dell-risk'] : []),
+    oem('supermicro', 'Supermicro', 'oem', Q ? ['registrations', 'smc_eus', 'smc_aic_hq', 'smc_dca'] : ['registrations', 'eus'], ['entity', 'end_use', 'site', 'screening'], ['US', 'EU', 'APAC'], ['GPU SuperServer', 'NVIDIA HGX', 'GB200 NVL72']),
+    oem('lenovo', 'Lenovo', 'oem', Q ? ['registrations', 'lenovo_euc', 'lenovo_dca'] : ['registrations', 'eus'], ['entity', 'end_use', 'site', 'screening'], ['US', 'EU', 'APAC'], ['ThinkSystem SR680a']),
+    oem('aivres', 'Aivres', 'oem', Q ? ['registrations', 'aivres_dd', 'aivres_eus'] : ['registrations', 'eus'], ['entity', 'ownership', 'end_use', 'site'], ['US'], ['KR9288 (B300)', 'NVIDIA HGX']),
+    oem('giga', 'Giga Computing', 'oem', Q ? ['registrations', 'giga_soa'] : ['registrations', 'eus'], ['entity', 'end_use'], ['US', 'APAC'], ['GIGABYTE G-series GPU servers']),
     oem('asus', 'ASUS', 'oem', ['registrations'], ['entity', 'end_use'], ['APAC', 'US'], ['ESC GPU servers']),
     oem('cisco', 'Cisco', 'oem', ['registrations', 'tax_form'], ['entity', 'tax', 'end_use'], ['US', 'EU'], ['UCS C885A', 'Nexus fabric']),
     oem('ingram', 'Ingram Micro', 'distributor', ['registrations', 'tax_form', 'credit_app', 'trade_refs'], ['entity', 'tax', 'financial'], ['US', 'AU'], ['Distribution']),
@@ -60,7 +71,8 @@
     'oem-lenovo': { family: 'H200', units: 0, as_of: d(-6) }, 'oem-asus': { family: 'B200', units: 64, as_of: d(-3) },
     'oem-cisco': null, 'oem-ingram': { family: 'RTX PRO 6000', units: 400, as_of: d(-4) }, 'oem-cdw': null,
     'oem-arc': { family: 'H200', units: 96, as_of: d(-9) }, 'oem-penguin': { family: 'GB200 NVL72', units: 2, as_of: d(-12) },
-    'oem-exxact': { family: 'B200', units: 32, as_of: d(-40) }, 'oem-rackstar': { family: 'Aivres B300', units: 48, as_of: d(-1) }, 'oem-core4': null
+    'oem-exxact': { family: 'B200', units: 32, as_of: d(-40) }, 'oem-rackstar': { family: 'Aivres B300', units: 48, as_of: d(-1) }, 'oem-core4': null,
+    'oem-aivres': { family: 'B300 HGX', units: 72, as_of: d(-2) }, 'oem-giga': { family: 'B200', units: 40, as_of: d(-5) }
   };
 
   var CONSENT = 'AUTHORIZATION TO RELEASE COMPLIANCE INFORMATION\n\nOn behalf of the Client named above, I authorize Chief Negotiators LLC and Strategic Supply Partners Pty Ltd ("we") to disclose the information and documents in the categories selected above, as they stand in the Client\'s compliance file at the time of each release, to each original equipment manufacturer, distributor or authorized partner selected above (each an "OEM"), solely so that the OEM can review the Client for quotes, allocation, end-user and export compliance, credit and order processing for the products the Client has asked us to source.\n\nWe will release information only to OEMs the Client has selected and not excluded, only in the categories selected, and only while this authorization is active. Each release is recorded, and the Client can see in its compliance hub which OEM received which information and when.\n\nThe Client may withdraw this authorization or exclude any OEM at any time in the compliance hub or in writing. Withdrawal stops future releases. It does not recall information already released, which each OEM holds under its own privacy and confidentiality terms.\n\nThis authorization expires twelve months from signature unless withdrawn sooner. The Client confirms the information in its file is accurate and will tell us of any change, so that we do not release out-of-date information.\n\nI confirm I am authorized to sign this on behalf of the Client.';
@@ -84,7 +96,9 @@
         { email: 'casey@northwind.example', name: 'Casey Morgan', title: 'General Counsel', role: 'signer', active: true, last_seen_at: null }
       ],
       vetting: { ref: 'GB-NW26A1', status: 'approved', approval_expires: d(290) },
-      oems: OEMS, prefs: { 'oem-dell': 'open', 'oem-supermicro': 'open', 'oem-rackstar': 'open', 'oem-cisco': 'excluded' },
+      oems: OEMS, prefs: { 'oem-dell': 'open', 'oem-supermicro': 'open', 'oem-aivres': 'open', 'oem-rackstar': 'open', 'oem-cisco': 'excluded' },
+      intake: { answers: Q ? JSON.parse(JSON.stringify(Q.sample_answers)) : {}, revision: 1, updated_at: ts(60 * 24 * 2) },
+      signed: {}, screenings: {},
       documents: docs, doc_types: DOC_TYPES, categories: CATEGORIES,
       consent: { version: '2026-12-draft-1', body: CONSENT, approved_by_counsel: false },
       authorizations: [], releases: [],
@@ -99,7 +113,7 @@
     };
   }
 
-  var KEY = 'cn-hub-demo-v1', S;
+  var KEY = 'cn-hub-demo-v2', S;
   function load() { try { S = JSON.parse(sessionStorage.getItem(KEY)); } catch (e) { S = null; } if (!S) S = seed(); }
   function save() { try { sessionStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* private mode */ } }
   function log(actor, kind, action, target) { S.audit.unshift({ at: new Date().toISOString(), actor: actor, kind: kind, action: action, target: target || '' }); }
@@ -120,6 +134,35 @@
     for (var k = 0; k < S.documents.length; k++) { var x = S.documents[k]; if (x.doc_key === key && x.status === 'verified' && (!x.expires_on || x.expires_on >= d(0))) return x; }
     return null;
   }
+  // ---------- questionnaire and OEM forms ----------
+  function has(v) { return !(v == null || v === '' || (Array.isArray(v) && !v.length)); }
+  function applies(q, ans) { var w = q.when; if (!w) return true; var v = ans[w.q]; if ('eq' in w) return v === w.eq; if ('ne' in w) return has(v) && v !== w.ne; return has(v); }
+  function qById(i) { if (!Q) return null; for (var k = 0; k < Q.questions.length; k++) if (Q.questions[k].id === i) return Q.questions[k]; return null; }
+  function openFor(f) { var a = S.intake.answers; return f.depends.filter(function (i) { var q = qById(i); return q && q.required && applies(q, a) && !has(a[i]); }); }
+  function docKeyFor(formKey) { for (var k = 0; k < DOC_TYPES.length; k++) if (DOC_TYPES[k].form === formKey) return DOC_TYPES[k].key; return null; }
+  function siteSigns(f) { return f.signer === 'data_center' && S.intake.answers['dc.third_party'] !== 'no'; }
+  function formRows() {
+    if (!Q) return [];
+    return Q.forms.map(function (f) {
+      var sg = S.signed[f.key] || null, open = openFor(f), st;
+      if (sg && !sg.needs_resign) st = 'signed';
+      else if (open.length) st = 'needs_answers';
+      else if (sg && sg.needs_resign) st = 'resign';
+      else st = siteSigns(f) ? 'waiting_site' : 'ready';
+      return { key: f.key, oem_id: f.oem_id, title: f.title, signer: siteSigns(f) ? 'data_center' : 'client', per_po: f.per_po, sample: f.sample, status: st,
+        open: open, signed: sg, site_contact: siteSigns(f) ? { name: S.intake.answers['dc.contact_name'] || '', title: S.intake.answers['dc.contact_title'] || '', company: S.intake.answers['dc.owner_name'] || '' } : null };
+    });
+  }
+  function recordSignature(f, signer, title, email) {
+    var dk = docKeyFor(f.key); if (!dk) fail('No document type for this form.');
+    S.documents.forEach(function (x) { if (x.doc_key === dk && x.status !== 'superseded') x.status = 'superseded'; });
+    var nd = { id: id('doc'), doc_key: dk, file_name: f.title.replace(/[^A-Za-z0-9]+/g, '-') + '-signed.pdf', size_bytes: 240000, sha256: fakeHash(), status: 'received', uploaded_by: email,
+      uploaded_at: new Date().toISOString(), expires_on: docType(dk).validity_months ? d(docType(dk).validity_months * 30) : null };
+    S.documents.unshift(nd);
+    S.signed[f.key] = { revision: S.intake.revision, signer: signer, title: title, email: email, signed_at: nd.uploaded_at, doc_id: nd.id, needs_resign: false };
+    return nd;
+  }
+
   // Mirrors public.hub_release_blockers in the database.
   function blockers(oemId, cats) {
     var out = [], a = activeAuth(), o = oemById(oemId);
@@ -138,6 +181,12 @@
       if (needCats.length) out.push('This OEM also needs: ' + needCats.join(', ') + '.');
       var miss = o.required_docs.filter(function (k) { return !verifiedDoc(k); });
       if (miss.length) out.push('Missing or unverified documents this OEM requires: ' + miss.map(label).join(', ') + '.');
+      o.required_docs.forEach(function (k) { var t = docType(k), sg = t && t.form && S.signed[t.form];
+        if (sg && sg.needs_resign) out.push('The client\'s answers changed after signing: ' + t.label + '. It needs signing again.'); });
+      (o.required_screenings || []).forEach(function (k) { var sc = S.screenings[k], nm = window.HUB_SCREENING && window.HUB_SCREENING[k] ? window.HUB_SCREENING[k].title : k;
+        if (!sc || sc.status !== 'complete') out.push('Complete the desk screening first: ' + nm + '.');
+        else if (sc.hard_stop) out.push('The desk screening found a hard stop: ' + nm + '. Do not release.');
+        else if (sc.revision !== S.intake.revision) out.push('The client\'s answers changed since the screening: ' + nm + '. Screen again.'); });
     }
     return out;
   }
@@ -166,7 +215,33 @@
         prefs: Object.keys(S.prefs).map(function (k) { return { oem_id: k, choice: S.prefs[k] }; }),
         documents: S.documents, doc_types: DOC_TYPES, categories: CATEGORIES, consent: S.consent, authorizations: S.authorizations,
         releases: S.releases.filter(function (r) { return r.status === 'released' || r.status === 'acknowledged'; }),
-        audit: S.audit.slice(0, 40) }));
+        audit: S.audit.slice(0, 40),
+        questionnaire: Q ? { version: Q.version, sections: Q.sections, questions: Q.questions } : null, intake: S.intake, forms: formRows() }));
+      case 'intake/save': {
+        if (S.member.role === 'viewer') fail('Viewers cannot change answers.');
+        var a0 = S.intake.answers, changed = [];
+        Object.keys(body.answers || {}).forEach(function (k) {
+          if (!qById(k)) return; var v = body.answers[k];
+          if (JSON.stringify(has(v) ? v : null) !== JSON.stringify(has(a0[k]) ? a0[k] : null)) { changed.push(k); if (has(v)) a0[k] = v; else delete a0[k]; }
+        });
+        if (!changed.length) return { ok: true, changed: 0 };
+        S.intake.revision++; S.intake.updated_at = new Date().toISOString();
+        var flagged = [];
+        Q.forms.forEach(function (f) { var sg = S.signed[f.key]; if (sg && !sg.needs_resign && f.depends.some(function (i) { return changed.indexOf(i) >= 0; })) { sg.needs_resign = true; flagged.push(f.title); } });
+        log(who, 'client', 'Updated ' + changed.length + ' answer' + (changed.length > 1 ? 's' : ''), flagged.length ? 'to sign again: ' + flagged.join(', ') : '');
+        save(); return { ok: true, changed: changed.length, flagged: flagged };
+      }
+      case 'forms/sign': {
+        var f = formRows().filter(function (x) { return x.key === body.key; })[0]; if (!f) fail('Which form?');
+        if (['owner', 'signer'].indexOf(S.member.role) < 0) fail('Only an owner or authorized signer can sign.');
+        if (f.signer !== 'client') fail('The data center\'s own signer signs this form.');
+        if (f.status === 'needs_answers') fail('Answer the open questions first.');
+        if (f.status === 'signed') fail('Already signed.');
+        if (body.code !== '123456') fail('That code is not right. In the demo, use 123456.');
+        if ((body.signature_text || '').trim().toLowerCase() !== S.member.name.toLowerCase()) fail('Type your full name exactly as shown to sign.');
+        recordSignature(f, S.member.name, body.signer_title || S.member.title, who);
+        log(who, 'client', 'Signed ' + f.title); save(); return { ok: true };
+      }
       case 'prefs':
         if (typeof body.open_to_new_oems === 'boolean') { S.client.open_to_new_oems = body.open_to_new_oems; log(who, 'client', body.open_to_new_oems ? 'Opened to new OEMs added later' : 'Closed to new OEMs added later'); break; }
         var o = oemById(body.oem_id); if (!o) fail('Which OEM?');
@@ -216,12 +291,31 @@
     data: function () {
       var a = activeAuth();
       return JSON.parse(JSON.stringify({ client: S.client, vetting: S.vetting, auth: a, documents: S.documents, doc_types: DOC_TYPES, categories: CATEGORIES, releases: S.releases, audit: S.audit.slice(0, 60),
+        forms: formRows(), intake_revision: S.intake.revision, screenings: S.screenings, screening_spec: window.HUB_SCREENING || null,
         matrix: S.oems.map(function (o) {
           var pkg = a ? packageFor(o.id) : { categories: o.required_categories, documents: [] };
           return { oem: o, choice: S.prefs[o.id] || null, authorized: covers(a, o.id), stock: INVENTORY[o.id] || null, has_stock: hasStock(o.id),
             blockers: blockers(o.id, pkg.categories), pkg: pkg };
         }) }));
     },
+    siteSigned: function (key) {   // demo only: stands in for the data center signer completing the form from their own link
+      var f = formRows().filter(function (x) { return x.key === key; })[0]; if (!f || f.status !== 'waiting_site') fail('This form is not waiting on the site.');
+      var c = f.site_contact; recordSignature(f, c.name || 'Site signer', c.title || '', (S.intake.answers['dc.contact_email'] || 'signer@site.example'));
+      log(c.name || 'Data center signer', 'site', 'Signed ' + f.title + ' (demo)'); save();
+    },
+    screen: function (key, answers, complete) {
+      var spec = window.HUB_SCREENING && window.HUB_SCREENING[key]; if (!spec) fail('No screening for this form.');
+      var w = spec.weights || {}, total = 0, stop = false, open = 0, items = {};
+      spec.items.forEach(function (it) { var a = answers[it.field] || null; items[it.field] = a; if (!a) open++; else if (a === 'Yes') { total += (w[it.field] || 0); if ((w[it.field] || 0) >= 999) stop = true; } });
+      if (complete && open) fail('Answer every item before completing (' + open + ' open).');
+      var prev = S.screenings[key];
+      if (prev && prev.status === 'complete' && !complete) fail('A completed screening is kept as it was. Start a new one.');
+      S.screenings[key] = { items: items, score: spec.weights ? total : null, hard_stop: stop, status: complete ? 'complete' : 'draft', revision: S.intake.revision,
+        by: DESKERS[S.desk.who], at: new Date().toISOString() };
+      if (complete) log(DESKERS[S.desk.who], 'desk', 'Completed ' + spec.title + (stop ? ' (hard stop)' : ''), '');
+      save();
+    },
+    rescreen: function (key) { delete S.screenings[key]; save(); },
     verifyDoc: function (docId, ok, note) {
       var x = S.documents.filter(function (y) { return y.id === docId; })[0]; if (!x) fail('Document not found.');
       if (!ok && (note || '').trim().length < 10) fail('Say why the document was rejected (at least 10 characters).');

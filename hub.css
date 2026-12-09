@@ -138,3 +138,24 @@ table.t tr:hover td{background:#FDFBF7}
 .hub-foot{background:var(--navy);color:var(--on-navy);font-size:12.5px;margin-top:40px}
 .hub-foot .wrap{padding:20px 24px}
 .hub-foot a{color:var(--gold-lt)}
+/* questionnaire and OEM forms */
+.chk{display:inline-flex;align-items:center;gap:6px;font-size:13.5px;cursor:pointer}
+.qprog{min-width:220px;text-align:right}.qprog b{font:600 28px var(--serif,inherit);color:var(--navy);display:block}.qprog span{font-size:12px;color:var(--faint)}
+.qprog .bar{height:6px;border-radius:3px;background:var(--line-2);margin-top:8px;overflow:hidden}.qprog .bar i{display:block;height:100%;background:var(--gold)}
+.qwrap{display:grid;grid-template-columns:240px minmax(0,1fr);gap:18px;margin-top:18px;align-items:start}
+.qnav{display:flex;flex-direction:column;gap:6px;position:sticky;top:64px}
+.qnav button{display:flex;justify-content:space-between;align-items:center;gap:8px;text-align:left;background:#fff;border:1px solid var(--line);border-radius:6px;padding:9px 12px;font:500 13px var(--sans);color:var(--navy);cursor:pointer}
+.qnav button[aria-selected="true"]{border-color:var(--gold);background:var(--wash)}
+.qitem{padding:14px 0;border-top:1px solid var(--line-2)}.qitem:first-of-type{border-top:0}
+.qitem.open .ql::after{content:"Needed";margin-left:8px;font:600 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--warn)}
+.ql{display:block;font-weight:600;font-size:14px;color:var(--navy);margin-bottom:4px}
+.qitem input:not([type=radio]):not([type=checkbox]),.qitem select,.qitem textarea,.signpanel input:not([type=checkbox]){width:100%;margin-top:6px;border:1px solid var(--line);border-radius:6px;padding:8px 10px;font:14px var(--sans);background:#fff}
+.used{margin-top:6px;font-size:11.5px;color:var(--faint)}.used .tag{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:10px;background:var(--wash);color:var(--gold-ink);font-size:11px}
+.qflag{margin-top:6px;font-size:12.5px;color:var(--warn)}
+.own-row{display:grid;grid-template-columns:2fr 70px 1.2fr 34px;gap:6px;align-items:center}.owners .btn{margin-top:6px}
+.formgrp{margin-top:14px}.formgrp.dim{opacity:.6}
+.form-row{display:flex;justify-content:space-between;gap:16px;padding:12px 0;border-top:1px solid var(--line-2);align-items:flex-start}
+.form-row .lab{font-weight:600;color:var(--navy)}.fr-right{display:flex;flex-direction:column;align-items:flex-end;gap:8px;min-width:240px}
+.signpanel{background:var(--wash);border:1px solid #E8D9B5;border-radius:8px;padding:14px 16px;margin:4px 0 12px}
+.score{font:600 26px var(--sans);color:var(--navy)}.score.stop{color:var(--err)}
+@media (max-width:760px){.qwrap{grid-template-columns:1fr}.qnav{position:static;flex-direction:row;overflow-x:auto}.form-row{flex-direction:column}.fr-right{align-items:flex-start;min-width:0}}

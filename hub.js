@@ -8,7 +8,7 @@
   var root = document.getElementById('hub-root');
   var store = { get: function (k) { try { return sessionStorage.getItem(k); } catch (e) { return store.m[k] || null; } },
     set: function (k, v) { try { sessionStorage.setItem(k, v); } catch (e) { store.m[k] = v; } }, del: function (k) { try { sessionStorage.removeItem(k); } catch (e) { delete store.m[k]; } }, m: {} };
-  var st = { me: null, tab: 'overview', auth: { step: 0, scope: 'selected', oems: [], cats: [], purpose: '', title: '', sig: '', code: '', sent: false }, email: '', codeSent: false };
+  var st = { me: null, tab: 'overview', qsec: null, qdraft: {}, signing: null, auth: { step: 0, scope: 'selected', oems: [], cats: [], purpose: '', title: '', sig: '', code: '', sent: false }, email: '', codeSent: false };
 
   // ---------- utilities ----------
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
@@ -37,7 +37,8 @@
     var me = st.me, c = me && me.client;
     var name = c ? (c.display_name || c.legal_name) : '';
     var initials = name.split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase();
-    var tabs = me ? [['overview', 'Overview'], ['documents', 'Documents', needDocs()], ['oems', 'OEM choices'], ['authorize', 'Authorize'], ['activity', 'Activity']]
+    var tabs = me ? [['overview', 'Overview'], ['oems', 'OEM choices']].concat(me.questionnaire ? [['questionnaire', 'Questionnaire', qOpenCount()], ['forms', 'OEM forms', formsToSign().length]] : [])
+      .concat([['documents', 'Documents', needDocs()], ['authorize', 'Authorize'], ['activity', 'Activity']])
       .concat(me.member.role === 'owner' ? [['team', 'Team']] : []) : [];
     return (DEMO ? '<div class="sample-bar"><b>Sample data.</b> A fictional client with placeholder OEM requirements. Nothing here is sent anywhere. <a href="#" data-a="reset">Reset demo</a></div>' : '') +
       '<header class="hub-top"><div class="wrap"><div class="hub-mast">' +
@@ -62,18 +63,23 @@
   function needDocs() {
     if (!st.me) return 0;
     var req = {}; st.me.oems.forEach(function (o) { if (prefOf(o.id) === 'open') o.required_docs.forEach(function (k) { req[k] = 1; }); });
-    return Object.keys(req).filter(function (k) { var x = currentDoc(k); return !x || x.status === 'rejected' || (x.expires_on && daysTo(x.expires_on) < 0); }).length;
+    return Object.keys(req).filter(function (k) { if (isFormDoc(k)) return false; var x = currentDoc(k); return !x || x.status === 'rejected' || (x.expires_on && daysTo(x.expires_on) < 0); }).length;
   }
   function overview() {
     var me = st.me, a = activeAuth(), open = me.oems.filter(function (o) { return prefOf(o.id) === 'open'; });
     var vetOk = me.vetting && ['approved', 'conditional'].indexOf(me.vetting.status) >= 0;
     var missing = needDocs();
+    var qOpen = qOpenCount(), toSign = formsToSign().length, waitSite = myForms().filter(function (f) { return f.status === 'waiting_site'; }).length;
     var steps = [
-      ['Company profile and buyer dossier', vetOk ? 'Approved' + (me.vetting.approval_expires ? '. Re-vetting due ' + fmtDate(me.vetting.approval_expires) + '.' : '.') : 'Under review by our compliance desk.', vetOk],
-      ['Choose the OEMs you are open to', open.length ? open.length + ' open, ' + me.oems.filter(function (o) { return prefOf(o.id) === 'excluded'; }).length + ' excluded.' : 'None chosen yet.', open.length > 0 || me.client.open_to_new_oems],
-      ['Upload the documents those OEMs need', missing ? missing + ' still needed or out of date.' : 'Everything your open OEMs need is on file.', missing === 0 && open.length > 0],
-      ['Sign the release authorization', a ? 'Signed ' + fmtDate(a.signed_at) + ' by ' + a.signer_name + '. Valid until ' + fmtDate(a.valid_until) + '.' : 'Not signed yet. We share nothing until you sign.', !!a]
-    ];
+      ['Company profile and buyer dossier', vetOk ? 'Approved' + (me.vetting.approval_expires ? '. Re-vetting due ' + fmtDate(me.vetting.approval_expires) + '.' : '.') : 'Under review by our compliance desk.', vetOk, 'overview'],
+      ['Choose the OEMs you are open to', open.length ? open.length + ' open, ' + me.oems.filter(function (o) { return prefOf(o.id) === 'excluded'; }).length + ' excluded.' : 'None chosen yet.', open.length > 0 || me.client.open_to_new_oems, 'oems']]
+      .concat(me.questionnaire ? [
+      ['Answer the OEM questionnaire once', qOpen ? qOpen + ' question' + (qOpen > 1 ? 's' : '') + ' still open for the OEMs you chose.' : 'Every question your OEMs ask is answered.', qOpen === 0, 'questionnaire'],
+      ['Sign each OEM\'s own forms', toSign ? toSign + ' form' + (toSign > 1 ? 's' : '') + ' pre-filled and ready for your signature.' + (waitSite ? ' ' + waitSite + ' waiting on your data center.' : '') : (waitSite ? waitSite + ' waiting on your data center\'s signer.' : 'All signed.'), toSign === 0 && waitSite === 0, 'forms']] : [])
+      .concat([
+      ['Upload the documents those OEMs need', missing ? missing + ' still needed or out of date.' : 'Everything your open OEMs need is on file.', missing === 0 && open.length > 0, 'documents'],
+      ['Sign the release authorization', a ? 'Signed ' + fmtDate(a.signed_at) + ' by ' + a.signer_name + '. Valid until ' + fmtDate(a.valid_until) + '.' : 'Not signed yet. We share nothing until you sign.', !!a, 'authorize']
+    ]);
     var done = steps.filter(function (s) { return s[2]; }).length, pct = Math.round(done / steps.length * 100);
     var firstOpen = steps.findIndex ? steps.findIndex(function (s) { return !s[2]; }) : -1;
     var expiring = me.documents.filter(function (x) { return x.status === 'verified' && x.expires_on && daysTo(x.expires_on) <= 30; });
@@ -87,13 +93,13 @@
       '</section></div>' +
       (expiring.length ? '<section class="card" style="margin-top:18px"><div class="kicker">Coming up</div><h3>Documents to renew</h3>' + expiring.map(function (x) { var n = daysTo(x.expires_on); return '<div class="spread small" style="padding:8px 0;border-top:1px solid var(--line-2)"><span>' + esc(docLabel(x.doc_key)) + '</span><span class="pill ' + (n < 0 ? 'err' : 'warn') + '">' + (n < 0 ? 'Expired ' + fmtDate(x.expires_on) : 'Expires ' + fmtDate(x.expires_on)) + '</span></div>'; }).join('') + '</section>' : '') +
       '<section class="card" style="margin-top:18px"><div class="spread"><div><div class="kicker">Next step</div><h3>' + (firstOpen < 0 ? 'Nothing needed from you right now' : esc(steps[firstOpen][0])) + '</h3></div>' +
-      (firstOpen >= 0 ? '<button class="btn gold" data-tab="' + ['overview', 'oems', 'documents', 'authorize'][firstOpen] + '">Continue</button>' : '') + '</div></section>';
+      (firstOpen >= 0 ? '<button class="btn gold" data-tab="' + steps[firstOpen][3] + '">Continue</button>' : '') + '</div></section>';
   }
 
   // ---------- documents ----------
   function documents() {
     var me = st.me, byCat = {};
-    me.doc_types.forEach(function (t) { (byCat[t.category] = byCat[t.category] || []).push(t); });
+    me.doc_types.forEach(function (t) { if (t.form && !me.questionnaire) return; (byCat[t.category] = byCat[t.category] || []).push(t); });
     var required = {}; me.oems.forEach(function (o) { if (prefOf(o.id) === 'open') o.required_docs.forEach(function (k) { (required[k] = required[k] || []).push(o.name); }); });
     return '<section class="card"><div class="spread"><div><div class="kicker">Document vault</div><h2>Your compliance documents</h2><p class="sub">Stored privately and encrypted. Our desk checks each one before it can be shared, and nothing leaves without your signed authorization.</p></div>' +
       '<span class="pill gold">' + me.documents.filter(function (x) { return x.status === 'verified'; }).length + ' verified</span></div>' +
@@ -104,8 +110,8 @@
             : x.status === 'verified' ? (x.expires_on && daysTo(x.expires_on) < 0 ? '<span class="pill err">Expired</span>' : x.expires_on && daysTo(x.expires_on) <= 30 ? '<span class="pill warn">Renew soon</span>' : '<span class="pill ok"><span class="dot"></span>Verified</span>')
             : x.status === 'rejected' ? '<span class="pill err">Needs a new copy</span>' : '<span class="pill gold">In review</span>';
           return '<div class="doc"><div><div class="lab">' + esc(t.label) + '</div><div class="file">' +
-            (x ? esc(x.file_name) + ' · ' + fmtDate(x.uploaded_at) + (x.expires_on ? ' · valid to ' + fmtDate(x.expires_on) : '') + (x.review_note ? '<br><span style="color:var(--err)">' + esc(x.review_note) + '</span>' : '') : (need ? 'Needed by ' + esc(need.join(', ')) : 'Upload if you have it')) +
-            '</div></div>' + badge + (canUpload() ? '<label class="drop">' + (x ? 'Replace' : 'Upload') + '<input type="file" data-up="' + esc(t.key) + '" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt"></label>' : '<span></span>') + '</div>';
+            (!x && t.form ? 'Produced from your questionnaire answers and signed in the OEM forms tab' + (need ? '. Needed by ' + esc(need.join(', ')) : '') : x ? esc(x.file_name) + ' · ' + fmtDate(x.uploaded_at) + (x.expires_on ? ' · valid to ' + fmtDate(x.expires_on) : '') + (x.review_note ? '<br><span style="color:var(--err)">' + esc(x.review_note) + '</span>' : '') : (need ? 'Needed by ' + esc(need.join(', ')) : 'Upload if you have it')) +
+            '</div></div>' + badge + (t.form ? '<button class="btn sm ghost" data-tab="forms">Sign in OEM forms</button>' : canUpload() ? '<label class="drop">' + (x ? 'Replace' : 'Upload') + '<input type="file" data-up="' + esc(t.key) + '" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt"></label>' : '<span></span>') + '</div>';
         }).join('') + '</div>';
       }).join('') + '</section>';
   }
@@ -204,14 +210,121 @@
       '<table class="t"><tr><th>Name</th><th>Role</th><th>Last signed in</th></tr>' + st.me.members.map(function (m) { return '<tr><td><b>' + esc(m.name || m.email) + '</b><div class="small muted">' + esc(m.title || '') + ' · ' + esc(m.email) + '</div></td><td><span class="pill ' + (m.role === 'owner' || m.role === 'signer' ? 'gold' : '') + '">' + esc(m.role) + '</span></td><td class="small">' + (m.last_seen_at ? fmtDate(m.last_seen_at) : 'Not yet') + '</td></tr>'; }).join('') + '</table></section>';
   }
 
+
+  // ---------- questionnaire ----------
+  function isFormDoc(k) { var t = st.me.doc_types.filter(function (x) { return x.key === k; })[0]; return !!(t && t.form); }
+  function ans() { var a = {}, b = (st.me.intake && st.me.intake.answers) || {}; Object.keys(b).forEach(function (k) { a[k] = b[k]; }); Object.keys(st.qdraft).forEach(function (k) { a[k] = st.qdraft[k]; }); return a; }
+  function has(v) { return !(v == null || v === '' || (Array.isArray(v) && !v.length)); }
+  function applies(q, a) { var w = q.when; if (!w) return true; var v = a[w.q]; if ('eq' in w) return v === w.eq; if ('ne' in w) return has(v) && v !== w.ne; return has(v); }
+  function myForms() { return (st.me.forms || []).filter(function (f) { return prefOf(f.oem_id) !== 'excluded'; }); }
+  function formsToSign() { return myForms().filter(function (f) { return f.signer === 'client' && (f.status === 'ready' || f.status === 'resign'); }); }
+  function wantedForms() { var o = myForms().filter(function (f) { return prefOf(f.oem_id) === 'open'; }); return o.length ? o : myForms(); }
+  function neededQs() {   // questions used by a form of an OEM the client is open to (all, if none chosen yet)
+    var keys = {}; wantedForms().forEach(function (f) { keys[f.key] = 1; });
+    return st.me.questionnaire.questions.filter(function (q) { return q.used_by.some(function (k) { return keys[k]; }); });
+  }
+  function qOpenCount() { if (!st.me || !st.me.questionnaire) return 0; var a = ans(); return neededQs().filter(function (q) { return q.required && applies(q, a) && !has(a[q.id]); }).length; }
+  function formOem(key) { var f = (st.me.forms || []).filter(function (x) { return x.key === key; })[0]; return f ? oemName(f.oem_id) : ''; }
+  function flagged(q, v) { var f = q.flag; if (!f || !has(v)) return false; if ('eq' in f) return v === f.eq; if ('ne' in f) return v !== f.ne; return false; }
+  function input(q, v, ro) {
+    var id = 'q_' + q.id.replace(/\W/g, '_'), dis = ro ? ' disabled' : '', dq = ' data-q="' + esc(q.id) + '"';
+    if (q.type === 'yesno') return '<div class="row">' + ['yes', 'no'].map(function (o) { return '<label class="chk"><input type="radio" name="' + id + '" value="' + o + '"' + dq + (v === o ? ' checked' : '') + dis + '> ' + (o === 'yes' ? 'Yes' : 'No') + '</label>'; }).join('') + '</div>';
+    if (q.type === 'choice') return '<select id="' + id + '"' + dq + dis + '><option value="">Choose</option>' + q.options.map(function (o) { return '<option' + (v === o ? ' selected' : '') + '>' + esc(o) + '</option>'; }).join('') + '</select>';
+    if (q.type === 'textarea' || q.type === 'address') return '<textarea id="' + id + '" rows="' + (q.type === 'address' ? 2 : 4) + '"' + dq + dis + '>' + esc(v || '') + '</textarea>';
+    if (q.type === 'countries') return '<input id="' + id + '"' + dq + ' data-list="1" value="' + esc((v || []).join(', ')) + '" placeholder="Separate countries with commas"' + dis + '>';
+    if (q.type === 'owners') {
+      var rows = (v && v.length ? v : [{ name: '', pct: '', country: '' }]);
+      return '<div class="owners">' + rows.map(function (r, i) {
+        return '<div class="own-row"><input placeholder="Name" value="' + esc(r.name) + '" data-own="' + esc(q.id) + '" data-i="' + i + '" data-f="name"' + dis + '>' +
+          '<input placeholder="%" inputmode="decimal" value="' + esc(r.pct) + '" data-own="' + esc(q.id) + '" data-i="' + i + '" data-f="pct"' + dis + '>' +
+          '<input placeholder="Country" value="' + esc(r.country) + '" data-own="' + esc(q.id) + '" data-i="' + i + '" data-f="country"' + dis + '>' +
+          (ro ? '' : '<button class="btn sm ghost" data-a="ownrm" data-own="' + esc(q.id) + '" data-i="' + i + '" aria-label="Remove">×</button>') + '</div>';
+      }).join('') + (ro ? '' : '<button class="btn sm ghost" data-a="ownadd" data-own="' + esc(q.id) + '">Add an owner</button>') + '</div>';
+    }
+    var typ = { url: 'url', email: 'email', phone: 'tel', number: 'number' }[q.type] || 'text';
+    return '<input id="' + id + '" type="' + typ + '"' + dq + ' value="' + esc(v == null ? '' : v) + '"' + dis + '>';
+  }
+  function questionnaire() {
+    var me = st.me, Qn = me.questionnaire, a = ans(), ro = me.member.role === 'viewer';
+    var need = neededQs(), needIds = {}; need.forEach(function (q) { needIds[q.id] = 1; });
+    var secs = Qn.sections.filter(function (s) { return need.some(function (q) { return q.section === s.key && applies(q, a); }); });
+    if (!st.qsec || !secs.some(function (s) { return s.key === st.qsec; })) st.qsec = secs[0] && secs[0].key;
+    var req = need.filter(function (q) { return q.required && applies(q, a); }), done = req.filter(function (q) { return has(a[q.id]); }).length;
+    var pct = req.length ? Math.round(done / req.length * 100) : 100, dirty = Object.keys(st.qdraft).length;
+    var sec = Qn.sections.filter(function (s) { return s.key === st.qsec; })[0];
+    var qs = need.filter(function (q) { return q.section === st.qsec && applies(q, a); });
+    return '<section class="card"><div class="spread"><div><div class="kicker">One questionnaire for every OEM</div><h2>Answer once. We fill in each OEM\'s own form.</h2>' +
+      '<p class="sub">These are the questions Dell, Lenovo, Supermicro, Aivres and Giga Computing ask on their own forms, merged so you answer each one once. We only show what the OEMs you are open to need. Change an answer later and any form that used it comes back to you to sign again.</p></div>' +
+      '<div class="qprog"><b>' + pct + '%</b><span>' + done + ' of ' + req.length + ' required answered</span><div class="bar"><i style="width:' + pct + '%"></i></div></div></div></section>' +
+      '<div class="qwrap"><nav class="qnav">' + secs.map(function (s) {
+        var sq = need.filter(function (q) { return q.section === s.key && q.required && applies(q, a); }), sd = sq.filter(function (q) { return has(a[q.id]); }).length;
+        return '<button data-qsec="' + esc(s.key) + '" aria-selected="' + (s.key === st.qsec) + '"><span>' + esc(s.title) + '</span><span class="pill ' + (sd === sq.length ? 'ok' : '') + '">' + sd + '/' + sq.length + '</span></button>';
+      }).join('') + '</nav><section class="card qsec"><h3>' + esc(sec ? sec.title : '') + '</h3>' + (sec && sec.intro ? '<p class="sub">' + esc(sec.intro) + '</p>' : '') +
+      qs.map(function (q) {
+        var v = a[q.id], oemsUsing = {}; q.used_by.forEach(function (k) { var n = formOem(k); if (n) oemsUsing[n] = 1; });
+        return '<div class="qitem' + (q.required && !has(v) ? ' open' : '') + '"><label class="ql" for="q_' + esc(q.id.replace(/\W/g, '_')) + '">' + esc(q.label) + (q.required ? '' : ' <span class="muted small">(if it applies)</span>') + '</label>' +
+          (q.help ? '<div class="small muted">' + esc(q.help) + '</div>' : '') + input(q, v, ro) +
+          (flagged(q, v) ? '<div class="qflag">Our desk will go over this answer with you before any OEM sees it.</div>' : '') +
+          '<div class="used">Used by ' + Object.keys(oemsUsing).map(function (n) { return '<span class="tag">' + esc(n) + '</span>'; }).join('') + '</div></div>';
+      }).join('') +
+      (ro ? '<p class="small muted">You have view access, so answers are read-only.</p>' : '<div class="row" style="margin-top:14px"><button class="btn" data-a="qsave"' + (dirty ? '' : ' disabled') + '>Save answers</button>' +
+        (dirty ? '<button class="btn ghost" data-a="qundo">Undo changes</button><span class="small muted">' + dirty + ' unsaved</span>' : '<span class="small muted">' + (me.intake.updated_at ? 'Saved ' + fmtTime(me.intake.updated_at) : '') + '</span>') + '</div>') +
+      '</section></div>';
+  }
+
+  function markDirty() { var b = root.querySelector('[data-a="qsave"]'); if (b) b.disabled = false; }
+
+  // ---------- OEM forms ----------
+  function forms() {
+    var me = st.me, byOem = {}, order = [];
+    (me.forms || []).forEach(function (f) { if (!byOem[f.oem_id]) { byOem[f.oem_id] = []; order.push(f.oem_id); } byOem[f.oem_id].push(f); });
+    order.sort(function (x, y) { var r = { open: 0, null: 1, excluded: 2 }; return r[prefOf(x)] - r[prefOf(y)]; });
+    function docOf(f) { var t = me.doc_types.filter(function (x) { return x.form === f.key; })[0]; return t ? currentDoc(t.key) : null; }
+    return '<section class="card"><div class="kicker">OEM forms</div><h2>Each OEM\'s own form, filled in from your answers</h2>' +
+      '<p class="sub">Open the pre-filled form, check every answer, then sign it here. We never fill in a signature or date, and nobody at Chief Negotiators signs for you. Data center forms go to the person who runs the site, and they see only that form.</p></section>' +
+      order.map(function (oid) {
+        var ex = prefOf(oid) === 'excluded';
+        return '<section class="card formgrp' + (ex ? ' dim' : '') + '"><div class="spread"><h3>' + esc(oemName(oid)) + '</h3>' + (ex ? '<span class="pill err">Excluded. No need to sign.</span>' : prefOf(oid) === 'open' ? '<span class="pill ok">Open</span>' : '<span class="pill">Undecided</span>') + '</div>' +
+          byOem[oid].map(function (f) {
+            var x = docOf(f), pill = {
+              signed: x && x.status === 'verified' ? '<span class="pill ok"><span class="dot"></span>Signed and verified</span>' : '<span class="pill gold">Signed. In review</span>',
+              ready: '<span class="pill warn">Ready for your signature</span>', resign: '<span class="pill err">Answers changed. Sign again</span>',
+              needs_answers: '<span class="pill">' + f.open.length + ' answer' + (f.open.length > 1 ? 's' : '') + ' needed</span>',
+              waiting_site: '<span class="pill gold">Waiting on the data center</span>' }[f.status];
+            var who = f.signer === 'data_center' ? 'Signed by the data center owner or operator' : 'Signed by an owner or authorized signer';
+            var detail = f.status === 'signed' ? 'Signed by ' + esc(f.signed.signer) + ' on ' + fmtDate(f.signed.signed_at) + '.'
+              : f.status === 'needs_answers' ? 'Answer the open questions and this form is ready.'
+              : f.status === 'waiting_site' ? (f.site_contact.name ? esc(f.site_contact.name) + (f.site_contact.title ? ', ' + esc(f.site_contact.title) : '') + (f.site_contact.company ? ' at ' + esc(f.site_contact.company) : '') + ' signs this. ' : '') + 'We send them a private signing link only after we confirm the contact with you.'
+              : f.status === 'resign' ? 'You changed an answer this form used after it was signed. Check the new version and sign again.'
+              : who + '.' + (f.per_po ? ' Signed for each purchase order.' : '');
+            var btns = (f.sample && !ex ? '<a class="btn sm ghost" href="' + esc(f.sample) + '" target="_blank" rel="noopener">Open pre-filled form</a>' : '') +
+              (f.status === 'needs_answers' && !ex ? '<button class="btn sm" data-a="goq" data-q1="' + esc(f.open[0]) + '">Answer them</button>' : '') +
+              ((f.status === 'ready' || f.status === 'resign') && f.signer === 'client' && !ex ? (canSign() ? '<button class="btn sm gold" data-a="fsign" data-f="' + esc(f.key) + '">Review and sign</button>' : '<span class="small muted">An owner or signer signs this.</span>') : '');
+            var panel = st.signing && st.signing.key === f.key ? signPanel(f) : '';
+            return '<div class="form-row"><div><div class="lab">' + esc(f.title) + '</div><div class="small muted">' + detail + '</div></div><div class="fr-right">' + pill + '<div class="row">' + btns + '</div></div></div>' + panel;
+          }).join('') + '</section>';
+      }).join('');
+  }
+  function signPanel(f) {
+    var S = st.signing, nm = st.me.member.name;
+    return '<div class="signpanel"><p class="small">You are signing <b>' + esc(f.title) + '</b> for ' + esc(st.me.client.legal_name) + '. Please open the pre-filled form and read every answer and statement before you sign. If anything is wrong, fix it in the questionnaire first.</p>' +
+      '<div class="grid g2"><div class="field"><label for="fsig">Type your full name to sign (' + esc(nm) + ')</label><input id="fsig" value="' + esc(S.sig) + '" autocomplete="name"></div>' +
+      '<div class="field"><label for="fttl">Your title</label><input id="fttl" value="' + esc(S.title || st.me.member.title || '') + '"></div></div>' +
+      '<label class="chk"><input type="checkbox" id="fread"' + (S.read ? ' checked' : '') + '> I have read the pre-filled form and its answers are accurate.</label>' +
+      (S.sent ? '<div class="field" style="margin-top:10px"><label for="fcd">Six-digit code sent to ' + esc(st.me.member.email) + '</label><input id="fcd" inputmode="numeric" maxlength="6"' + (DEMO ? ' placeholder="Demo code: 123456"' : '') + '></div>' : '') +
+      '<div class="row" style="margin-top:10px">' + (S.sent ? '<button class="btn gold" data-a="fsigngo">Sign</button>' : '<button class="btn" data-a="fcode">Email me a code to sign</button>') + '<button class="btn ghost" data-a="fcancel">Cancel</button></div></div>';
+  }
+
   // ---------- render + events ----------
   function render() {
-    var v = !st.me ? signin() : { overview: overview, documents: documents, oems: oems, authorize: authorize, activity: activity, team: team }[st.tab]();
+    if (st.me && !st.me.questionnaire && (st.tab === 'questionnaire' || st.tab === 'forms')) st.tab = 'overview';
+    var v = !st.me ? signin() : { overview: overview, documents: documents, oems: oems, questionnaire: questionnaire, forms: forms, authorize: authorize, activity: activity, team: team }[st.tab]();
     root.innerHTML = frame(v);
   }
   function A() { return st.auth; }
   root.addEventListener('click', function (e) {
-    var t = e.target.closest('[data-tab],[data-a],[data-pref]'); if (!t) return;
+    var t = e.target.closest('[data-tab],[data-a],[data-pref],[data-qsec]'); if (!t) return;
+    if (t.dataset.qsec) { st.qsec = t.dataset.qsec; render(); return; }
     if (t.dataset.tab) { st.tab = t.dataset.tab; if (st.tab !== 'authorize') st.auth.step = 0; render(); window.scrollTo(0, 0); return; }
     if (t.dataset.pref) return act(api('prefs', { oem_id: t.dataset.oem, choice: t.dataset.pref }), t.dataset.pref === 'excluded' ? 'Excluded. Nothing goes to this OEM.' : 'Saved.');
     var a = t.dataset.a; e.preventDefault();
@@ -221,6 +334,18 @@
     if (a === 'verify') api('auth/verify', { email: st.email, code: document.getElementById('cd').value.trim() }).then(function (r) { store.set(SKEY, r.session); return refresh(); }).catch(function (x) { toast(x.message, true); });
     if (a === 'signout') api('auth/signout').finally(function () { store.del(SKEY); st.me = null; st.codeSent = false; render(); });
     if (a === 'newauth') { st.auth.step = 1; render(); }
+    if (a === 'qsave') return api('intake/save', { answers: st.qdraft }).then(function (r) { st.qdraft = {}; toast(r.flagged && r.flagged.length ? 'Saved. ' + r.flagged.length + ' signed form' + (r.flagged.length > 1 ? 's need' : ' needs') + ' signing again.' : 'Saved.'); return refresh(); }).catch(function (x) { toast(x.message, true); });
+    if (a === 'qundo') { st.qdraft = {}; render(); }
+    if (a === 'ownadd' || a === 'ownrm') { var qa = ans(), list = (qa[t.dataset.own] || []).map(function (r) { return { name: r.name, pct: r.pct, country: r.country }; }); if (a === 'ownadd') list.push({ name: '', pct: '', country: '' }); else list.splice(+t.dataset.i, 1); st.qdraft[t.dataset.own] = list; render(); }
+    if (a === 'goq') { var q1 = st.me.questionnaire.questions.filter(function (q) { return q.id === t.dataset.q1; })[0]; st.tab = 'questionnaire'; if (q1) st.qsec = q1.section; render(); window.scrollTo(0, 0); }
+    if (a === 'fsign') { st.signing = { key: t.dataset.f, sig: '', title: '', read: false, sent: false }; render(); }
+    if (a === 'fcancel') { st.signing = null; render(); }
+    if (a === 'fcode') { var sg = st.signing; sg.sig = document.getElementById('fsig').value.trim(); sg.title = document.getElementById('fttl').value.trim(); sg.read = document.getElementById('fread').checked;
+      if (!sg.read) return toast('Please confirm you have read the pre-filled form.', true);
+      if (sg.sig.toLowerCase() !== st.me.member.name.toLowerCase()) return toast('Type your full name exactly as shown: ' + st.me.member.name, true);
+      api('authorize/code').then(function () { sg.sent = true; render(); toast('Code sent to ' + st.me.member.email); }).catch(function (x) { toast(x.message, true); }); }
+    if (a === 'fsigngo') { var sg2 = st.signing; api('forms/sign', { key: sg2.key, signature_text: sg2.sig, signer_title: sg2.title, code: document.getElementById('fcd').value.trim() })
+      .then(function () { st.signing = null; toast('Signed. Our desk will check it before it can go to the OEM.'); return refresh(); }).catch(function (x) { toast(x.message, true); }); }
     if (a === 'revoke') { st.revoking = true; render(); }
     if (a === 'revokeno') { st.revoking = false; render(); }
     if (a === 'revokego') { var why = (document.getElementById('why').value || '').trim(); api('authorize/revoke', { id: activeAuth().id, reason: why }).then(function () { st.revoking = false; toast('Authorization withdrawn. Nothing more will be shared.'); return refresh(); }).catch(function (x) { toast(x.message, true); }); }
@@ -240,6 +365,9 @@
   root.addEventListener('change', function (e) {
     var t = e.target;
     if (t.dataset.up) upload(t.dataset.up, t.files[0]);
+    if (t.dataset.q) { var qv = t.value; if (t.dataset.list) qv = qv.split(',').map(function (x) { return x.trim(); }).filter(Boolean); if (t.type === 'number' && qv !== '') qv = +qv; st.qdraft[t.dataset.q] = qv; if (t.type === 'radio' || t.tagName === 'SELECT') render(); else markDirty(); }
+    if (t.dataset.own) { var cur = ans()[t.dataset.own] || [], rows = cur.map(function (r) { return { name: r.name, pct: r.pct, country: r.country }; }); while (rows.length <= +t.dataset.i) rows.push({ name: '', pct: '', country: '' });
+      rows[+t.dataset.i][t.dataset.f] = t.dataset.f === 'pct' && t.value !== '' ? +t.value : t.value; st.qdraft[t.dataset.own] = rows; markDirty(); }
     if (t.dataset.a === 'newoems') act(api('prefs', { open_to_new_oems: t.checked }), 'Saved.');
     if (t.name === 'scope') { A().scope = t.value; render(); }
     if (t.dataset.aoem) { var o = A().oems, i = o.indexOf(t.dataset.aoem); if (t.checked && i < 0) o.push(t.dataset.aoem); if (!t.checked && i >= 0) o.splice(i, 1); }

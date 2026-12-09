@@ -7,7 +7,7 @@
   var SB_KEY = (window.HUB_SB_KEY || '');
   var DEMO = /[?&]demo=1\b/.test(location.search) || window.HUB_FORCE_DEMO === true;
   var root = document.getElementById('desk-root');
-  var st = { data: null, clients: [], clientId: null, view: 'matrix', withdrawing: null, rejecting: null };
+  var st = { data: null, clients: [], clientId: null, view: 'matrix', withdrawing: null, rejecting: null, scr: {} };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
   function fmtDate(s) { if (!s) return ''; var x = new Date(s.length === 10 ? s + 'T12:00:00' : s); return x.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
@@ -39,13 +39,15 @@
         q(sb.from('hub_releases').select('*').eq('client_id', clientId).order('prepared_at', { ascending: false })),
         q(sb.from('hub_audit').select('at,actor,actor_kind,action,target').eq('client_id', clientId).order('id', { ascending: false }).limit(60)),
         q(sb.from('hub_doc_types').select('*').order('sort')),
-        q(sb.from('hub_oem_inventory').select('oem_id,product_family,units,as_of,valid_until').gte('as_of', new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10)).order('as_of', { ascending: false }))
+        q(sb.from('hub_oem_inventory').select('oem_id,product_family,units,as_of,valid_until').gte('as_of', new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10)).order('as_of', { ascending: false })),
+        q(sb.from('hub_form_instances').select('id,template_key,status,needs_resign,signer_name,signer_email,signed_at,po_ref,created_at,hub_form_templates(title,oem_slug,signer)').eq('client_id', clientId).neq('status', 'superseded').order('created_at', { ascending: false })),
+        q(sb.from('hub_screenings').select('id,template_key,status,score,hard_stop,completed_by,completed_at,intake_revision').eq('client_id', clientId).neq('status', 'superseded'))
       ]).then(function (r) {
         var c = r[0], oems = r[1], prefs = {}, auth = r[3][0] || null, docs = r[4], inv = {};
         r[2].forEach(function (p) { prefs[p.oem_id] = p.choice; });
         r[8].forEach(function (i) { if (!inv[i.oem_id]) inv[i.oem_id] = { family: i.product_family, units: i.units, as_of: i.as_of }; });
         return (c.vetting_id ? q(sb.from('vetting_submissions').select('ref,status,approval_expires').eq('id', c.vetting_id).single()) : Promise.resolve({ status: 'none' })).then(function (vet) {
-          var D = { client: c, vetting: vet, auth: auth, documents: docs, doc_types: r[7], categories: window.HUB_CATEGORIES || [], audit: r[6].map(function (e) { return { at: e.at, actor: e.actor, kind: e.actor_kind, action: e.action, target: e.target }; }),
+          var D = { live_forms: r[9], live_screenings: r[10], client: c, vetting: vet, auth: auth, documents: docs, doc_types: r[7], categories: window.HUB_CATEGORIES || [], audit: r[6].map(function (e) { return { at: e.at, actor: e.actor, kind: e.actor_kind, action: e.action, target: e.target }; }),
             releases: r[5].map(function (x) { var o = oems.filter(function (y) { return y.id === x.oem_id; })[0]; x.oem_name = o ? o.name : 'OEM'; return x; }) };
           return Promise.all(oems.map(function (o) {
             var pkg = pkgFor(o, auth, docs, r[7]);
@@ -85,7 +87,10 @@
     withdraw: function (id, r) { return wrap(function () { window.HubDemo.desk.withdraw(id, r); }); },
     ack: function (id) { return wrap(function () { window.HubDemo.desk.ack(id); }); },
     send: function (id) { return wrap(function () { window.HubDemo.desk.send(id); }); },
-    verifyChain: function () { return Promise.resolve([]); }
+    verifyChain: function () { return Promise.resolve([]); },
+    siteSigned: function (k) { return wrap(function () { window.HubDemo.desk.siteSigned(k); }); },
+    screen: function (k, a, done) { return wrap(function () { window.HubDemo.desk.screen(k, a, done); }); },
+    rescreen: function (k) { return wrap(function () { window.HubDemo.desk.rescreen(k); }); }
   };
   function wrap(f) { return new Promise(function (res, rej) { try { f(); res(); } catch (e) { rej(e); } }); }
   var D = DEMO ? demo : live;
@@ -98,7 +103,7 @@
       '<span class="client-mark">Compliance desk' + (DEMO ? '<span class="view-switch" style="margin-left:10px">' + ['analyst', 'approver', 'admin'].map(function (r) { return '<button data-as="' + r + '" aria-pressed="' + (role === r) + '">' + r[0].toUpperCase() + r.slice(1) + '</button>'; }).join('') + '</span>' : '<br><b>' + esc(D.email() || '') + ' · ' + esc(role || '') + '</b>') + '</span></div>' +
       '<div class="hub-hero"><div class="eyebrow">OEM releases</div><h1>Release only what the client signed for.</h1><p>Each package is checked against the client\'s signed authorization, OEM choices, verified documents and vetting at the moment it is prepared, approved and sent. A second person approves every release.</p>' +
       (st.clients.length > 1 ? '<div class="field" style="max-width:360px;margin-top:14px"><select id="pick">' + st.clients.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === st.clientId ? ' selected' : '') + '>' + esc(c.legal_name) + ' · ' + esc(c.ref) + '</option>'; }).join('') + '</select></div>' : '') +
-      '<nav class="hub-tabs">' + [['matrix', 'Who can receive'], ['releases', 'Release log'], ['docs', 'Document review'], ['audit', 'Audit']].map(function (t) { return '<button data-v="' + t[0] + '" aria-selected="' + (st.view === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</nav></div></div></header>' +
+      '<nav class="hub-tabs">' + [['matrix', 'Who can receive']].concat(!DEMO || window.HUB_QUESTIONS ? [['forms', 'Forms and screening']] : []).concat([['releases', 'Release log'], ['docs', 'Document review'], ['audit', 'Audit']]).map(function (t) { return '<button data-v="' + t[0] + '" aria-selected="' + (st.view === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</nav></div></div></header>' +
       '<main class="hub-main"><div class="wrap">' + inner + '</div></main>';
   }
   function head() {
@@ -148,9 +153,46 @@
     return head() + '<section class="card"><div class="spread"><div><div class="kicker">Audit</div><h2>Tamper-evident log</h2><p class="sub">Each entry is chained to the one before it with a SHA-256 hash, so any edit or deletion shows up when the chain is checked.</p></div><button class="btn ghost" data-a="chain">Check the chain</button></div><ul class="tl">' +
       st.data.audit.map(function (e) { return '<li><time>' + fmtTime(e.at) + '</time><span>' + esc(e.action) + (e.target ? ' <span class="muted">· ' + esc(e.target) + '</span>' : '') + '<br><span class="small muted">' + esc(e.actor) + ' · ' + esc(e.kind) + '</span></span></li>'; }).join('') + '</ul></section>';
   }
+
+  function formsView() {
+    var d = st.data;
+    if (!DEMO) {
+      return head() + '<section class="card"><div class="kicker">OEM forms</div><h2>Prepared and signed forms</h2><table class="t"><tr><th>Form</th><th>Status</th><th>Signer</th></tr>' +
+        (d.live_forms || []).map(function (f) { var t = f.hub_form_templates || {}; return '<tr><td><b>' + esc(t.title || f.template_key) + '</b>' + (f.po_ref ? '<div class="small muted">PO ' + esc(f.po_ref) + '</div>' : '') + '</td><td><span class="pill ' + (f.needs_resign ? 'err' : f.status === 'signed' ? 'ok' : 'gold') + '">' + (f.needs_resign ? 'sign again' : esc(f.status)) + '</span></td><td class="small">' + esc(f.signer_name || '') + (f.signed_at ? '<br>' + fmtDate(f.signed_at) : '') + '</td></tr>'; }).join('') +
+        '</table></section><section class="card" style="margin-top:18px"><div class="kicker">Desk screenings</div><table class="t"><tr><th>Checklist</th><th>Status</th><th>Result</th></tr>' +
+        (d.live_screenings || []).map(function (x) { return '<tr><td>' + esc(x.template_key) + '</td><td>' + esc(x.status) + '</td><td>' + (x.hard_stop ? '<span class="pill err">Hard stop</span>' : x.score != null ? 'Score ' + esc(x.score) : '') + '</td></tr>'; }).join('') + '</table></section>';
+    }
+    var rows = d.forms || [], label = { signed: ['ok', 'Signed'], ready: ['warn', 'With the client to sign'], resign: ['err', 'Answers changed. Client to sign again'], needs_answers: ['', 'Client answers open'], waiting_site: ['gold', 'Waiting on the data center'] };
+    var html = head() + '<section class="card"><div class="kicker">OEM forms</div><h2>Each OEM\'s form, built from the client\'s answers</h2><p class="sub">The client and the data center sign their own forms in the hub. Nobody on the desk can sign one. A signed form lands in Document review for you to verify like any other document.</p>' +
+      (rows.length ? '<table class="t"><tr><th>Form</th><th>Signer</th><th>Status</th><th></th></tr>' + rows.map(function (f) {
+        var l = label[f.status] || ['', f.status];
+        return '<tr><td><b>' + esc(f.title) + '</b>' + (f.status === 'needs_answers' ? '<div class="small muted">' + f.open.length + ' answer' + (f.open.length > 1 ? 's' : '') + ' open</div>' : '') + '</td><td class="small">' + (f.signer === 'data_center' ? 'Data center' + (f.site_contact && f.site_contact.name ? ': ' + esc(f.site_contact.name) : '') : 'Client') + '</td>' +
+          '<td><span class="pill ' + l[0] + '">' + l[1] + '</span>' + (f.signed && f.status === 'signed' ? '<div class="small muted">' + esc(f.signed.signer) + ' · ' + fmtDate(f.signed.signed_at) + '</div>' : '') + '</td>' +
+          '<td>' + (f.status === 'waiting_site' ? '<button class="btn sm ghost" data-site="' + esc(f.key) + '" title="Stands in for the site signing from its own link">Simulate the site signing</button>' : '') + '</td></tr>';
+      }).join('') + '</table>' : '<p class="small muted">The questionnaire is not loaded in this view.</p>') + '</section>';
+    var spec = d.screening_spec;
+    if (spec) Object.keys(spec).forEach(function (k) { html += screeningCard(k, spec[k], (d.screenings || {})[k]); });
+    return html;
+  }
+  function screeningCard(k, sp, saved) {
+    var done = saved && saved.status === 'complete', cur = st.scr[k] || (saved ? saved.items : null) || {};
+    if (!st.scr[k]) { st.scr[k] = {}; Object.keys(cur).forEach(function (f) { st.scr[k][f] = cur[f]; }); cur = st.scr[k]; }
+    var w = sp.weights || {}, total = 0, stop = false, open = 0;
+    sp.items.forEach(function (it) { var a = cur[it.field]; if (!a) open++; else if (a === 'Yes') { total += w[it.field] || 0; if ((w[it.field] || 0) >= 999) stop = true; } });
+    var stale = done && saved.revision !== st.data.intake_revision;
+    return '<section class="card" style="margin-top:18px"><div class="spread"><div><div class="kicker">Desk screening · not shown to the client</div><h2>' + esc(sp.title) + '</h2>' +
+      '<p class="sub">Suggestions come from the client\'s answers. Each item needs an analyst\'s own Yes or No; open items are never treated as clear.' + (sp.weights ? ' Scored with the checklist\'s own weights. Any item weighted 999 is a hard stop.' : '') + '</p></div>' +
+      '<div style="text-align:right">' + (sp.weights ? '<div class="score' + (stop ? ' stop' : '') + '">' + (stop ? 'Hard stop' : total) + '</div>' : '') + '<div class="small muted">' + (done ? (stale ? '<span class="pill warn">Answers changed. Screen again</span>' : '<span class="pill ' + (saved.hard_stop ? 'err' : 'ok') + '">Completed by ' + esc(saved.by) + '</span>') : open + ' of ' + sp.items.length + ' open') + '</div></div></div>' +
+      '<table class="t"><tr><th>Item</th><th>Suggested</th><th>Analyst</th></tr>' + sp.items.map(function (it) {
+        var a = cur[it.field];
+        return '<tr><td><b>' + esc(it.label) + '</b><div class="small muted">' + esc(it.basis || '') + '</div></td><td>' + (it.suggested ? '<span class="pill ' + (it.suggested === 'Yes' ? 'warn' : '') + '">' + esc(it.suggested) + '</span>' : '<span class="small muted">Analyst check</span>') + '</td>' +
+          '<td style="white-space:nowrap">' + ['Yes', 'No'].map(function (v) { return '<label class="chk" style="margin-right:8px"><input type="radio" name="s_' + esc(k) + '_' + esc(it.field) + '" data-scr="' + esc(k) + '" data-fld="' + esc(it.field) + '" value="' + v + '"' + (a === v ? ' checked' : '') + (done ? ' disabled' : '') + '> ' + v + '</label>'; }).join('') + '</td></tr>';
+      }).join('') + '</table><div class="row" style="margin-top:12px">' +
+      (done ? '<button class="btn sm ghost" data-rescr="' + esc(k) + '">Start a new screening</button>' : '<button class="btn sm ghost" data-scrsave="' + esc(k) + '">Save draft</button><button class="btn sm" data-scrdone="' + esc(k) + '">Complete screening</button>') + '</div></section>';
+  }
   function render() {
     if (!st.data) return;
-    root.innerHTML = frame({ matrix: matrix, releases: releases, docs: docs, audit: audit }[st.view]());
+    root.innerHTML = frame({ matrix: matrix, forms: formsView, releases: releases, docs: docs, audit: audit }[st.view]());
   }
   function load() { return D.data(st.clientId).then(function (d) { st.data = d; render(); }); }
   function run(p, ok) { return p.then(function () { if (ok) toast(ok); return load(); }).catch(function (e) { toast(e.message, true); }); }
@@ -161,6 +203,10 @@
     if (ds.as) { window.HubDemo.desk.as(ds.as); render(); toast('Now acting as the ' + ds.as); }
     if (ds.prep) { var row = st.data.matrix.filter(function (r) { return r.oem.id === ds.prep; })[0]; run(D.prepare(row), 'Package prepared. A second person needs to approve it.').then(function () { st.view = 'releases'; render(); }); }
     if (ds.ap) run(D.approve(ds.ap), 'Approved.');
+    if (ds.site) run(D.siteSigned(ds.site), 'Recorded as signed by the site (demo). It is now in Document review.');
+    if (ds.scrsave) run(D.screen(ds.scrsave, st.scr[ds.scrsave] || {}, false), 'Draft saved.');
+    if (ds.scrdone) run(D.screen(ds.scrdone, st.scr[ds.scrdone] || {}, true), 'Screening completed.');
+    if (ds.rescr) { st.scr[ds.rescr] = {}; run(D.rescreen(ds.rescr), 'New screening started.'); }
     if (ds.send) run(D.send(ds.send), DEMO ? 'Marked released (demo: nothing was sent).' : 'Sent to the OEM and logged.');
     if (ds.ack) run(D.ack(ds.ack), 'Receipt recorded.');
     if (ds.wd) { st.withdrawing = ds.wd; render(); }
@@ -172,7 +218,10 @@
     if (ds.rjgo) run(D.verifyDoc(ds.rjgo, false, (document.getElementById('rjn').value || '').trim()), 'Sent back to the client.').then(function () { st.rejecting = null; render(); });
     if (ds.a === 'chain') D.verifyChain().then(function (b) { toast(b && b.length ? 'Chain broken at entry ' + b[0].broken_at + '. Escalate to an admin.' : 'Chain intact: no entry has been changed or removed.', b && b.length); }).catch(function (x) { toast(x.message, true); });
   });
-  root.addEventListener('change', function (e) { if (e.target.id === 'pick') { st.clientId = e.target.value; load(); } });
+  root.addEventListener('change', function (e) {
+    if (e.target.id === 'pick') { st.clientId = e.target.value; st.scr = {}; load(); }
+    if (e.target.dataset.scr) { (st.scr[e.target.dataset.scr] = st.scr[e.target.dataset.scr] || {})[e.target.dataset.fld] = e.target.value; render(); }
+  });
 
   window.HubDesk = {
     start: function () {
