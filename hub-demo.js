@@ -58,20 +58,11 @@
     oem('giga', 'Giga Computing', 'oem', Q ? ['registrations', 'giga_soa'] : ['registrations', 'eus'], ['entity', 'end_use'], ['US', 'APAC'], ['GIGABYTE G-series GPU servers']),
     oem('asus', 'ASUS', 'oem', ['registrations'], ['entity', 'end_use'], ['APAC', 'US'], ['ESC GPU servers']),
     oem('cisco', 'Cisco', 'oem', ['registrations', 'tax_form'], ['entity', 'tax', 'end_use'], ['US', 'EU'], ['UCS C885A', 'Nexus fabric']),
-    oem('ingram', 'Ingram Micro', 'distributor', ['registrations', 'tax_form', 'credit_app', 'trade_refs'], ['entity', 'tax', 'financial'], ['US', 'AU'], ['Distribution']),
-    oem('cdw', 'CDW', 'distributor', ['registrations', 'tax_form', 'credit_app'], ['entity', 'tax', 'financial'], ['US', 'CA'], ['Distribution']),
-    oem('arc', 'Arc Compute', 'partner', ['registrations', 'eus'], ['entity', 'end_use', 'site'], ['US', 'CA'], ['GPU clusters']),
-    oem('penguin', 'Penguin Solutions', 'integrator', ['registrations', 'eus', 'dcAttest'], ['entity', 'end_use', 'site', 'screening'], ['US'], ['HPC and AI clusters']),
-    oem('exxact', 'Exxact', 'integrator', ['registrations'], ['entity', 'end_use'], ['US'], ['GPU workstations and servers']),
-    oem('rackstar', 'Rackstar Networks', 'partner', ['registrations', 'eus'], ['entity', 'end_use'], ['US'], ['Aivres B300'], 'Aivres'),
-    oem('core4', 'Core4 Solutions', 'partner', ['registrations', 'eus'], ['entity', 'end_use'], ['US'], ['Supermicro systems'], 'Supermicro')
   ];
   var INVENTORY = { // sample only
     'oem-dell': { family: 'B300 HGX', units: 128, as_of: d(-2) }, 'oem-supermicro': { family: 'B300 HGX', units: 256, as_of: d(-1) },
     'oem-lenovo': { family: 'H200', units: 0, as_of: d(-6) }, 'oem-asus': { family: 'B200', units: 64, as_of: d(-3) },
-    'oem-cisco': null, 'oem-ingram': { family: 'RTX PRO 6000', units: 400, as_of: d(-4) }, 'oem-cdw': null,
-    'oem-arc': { family: 'H200', units: 96, as_of: d(-9) }, 'oem-penguin': { family: 'GB200 NVL72', units: 2, as_of: d(-12) },
-    'oem-exxact': { family: 'B200', units: 32, as_of: d(-40) }, 'oem-rackstar': { family: 'Aivres B300', units: 48, as_of: d(-1) }, 'oem-core4': null,
+    'oem-cisco': null,
     'oem-aivres': { family: 'B300 HGX', units: 72, as_of: d(-2) }, 'oem-giga': { family: 'B200', units: 40, as_of: d(-5) }
   };
 
@@ -96,7 +87,7 @@
         { email: 'casey@northwind.example', name: 'Casey Morgan', title: 'General Counsel', role: 'signer', active: true, last_seen_at: null }
       ],
       vetting: { ref: 'GB-NW26A1', status: 'approved', approval_expires: d(290) },
-      oems: OEMS, prefs: { 'oem-dell': 'open', 'oem-supermicro': 'open', 'oem-aivres': 'open', 'oem-rackstar': 'open', 'oem-cisco': 'excluded' },
+      oems: OEMS, prefs: { 'oem-dell': 'open', 'oem-supermicro': 'open', 'oem-aivres': 'open', 'oem-cisco': 'excluded' },
       intake: { answers: Q ? JSON.parse(JSON.stringify(Q.sample_answers)) : {}, revision: 1, updated_at: ts(60 * 24 * 2) },
       signed: {}, screenings: {},
       documents: docs, doc_types: DOC_TYPES, categories: CATEGORIES,
@@ -144,13 +135,19 @@
   function formRows() {
     if (!Q) return [];
     return Q.forms.map(function (f) {
-      var sg = S.signed[f.key] || null, open = openFor(f), st;
-      if (sg && !sg.needs_resign) st = 'signed';
+      var sg = S.signed[f.key] || null, open = openFor(f), st, site = siteSigns(f), dk = docKeyFor(f.key);
+      var up = S.documents.filter(function (x) { return x.doc_key === dk && x.status !== 'superseded' && x.status !== 'rejected' && /^Signed outside the hub: /.test(x.title || ''); })[0] || null;
+      if (up) st = up.status === 'verified' ? 'uploaded_verified' : 'uploaded';
+      else if (sg && !sg.needs_resign) st = 'signed';
       else if (open.length) st = 'needs_answers';
+      else if (site) st = 'waiting_site';
       else if (sg && sg.needs_resign) st = 'resign';
-      else st = siteSigns(f) ? 'waiting_site' : 'ready';
-      return { key: f.key, oem_id: f.oem_id, title: f.title, signer: siteSigns(f) ? 'data_center' : 'client', per_po: f.per_po, sample: f.sample, status: st,
-        open: open, signed: sg, site_contact: siteSigns(f) ? { name: S.intake.answers['dc.contact_name'] || '', title: S.intake.answers['dc.contact_title'] || '', company: S.intake.answers['dc.owner_name'] || '' } : null };
+      else st = 'ready';
+      var supply = f.oem === 'supply' || f.oem_id == null;
+      return { key: f.key, oem_id: supply ? null : f.oem_id, group: supply ? 'supply' : 'oem', title: f.title, signer: site ? 'data_center' : 'client', per_po: f.per_po, sample: f.sample, status: st,
+        stamp: !!f.stamp, can_upload: site || !!f.stamp, download: !open.length && (site || f.stamp) ? f.sample : null,
+        uploaded: up && { file: up.file_name, by: up.uploaded_by, at: up.uploaded_at, stale: false },
+        open: open, signed: sg, site_contact: site ? { name: S.intake.answers['dc.contact_name'] || '', title: S.intake.answers['dc.contact_title'] || '', company: S.intake.answers['dc.owner_name'] || '' } : null };
     });
   }
   function recordSignature(f, signer, title, email) {
@@ -211,7 +208,7 @@
       case 'auth/start': return { ok: true, message: 'Demo: use code 123456.' };
       case 'auth/verify': if (body.code !== '123456') fail('That code is not right. In the demo, use 123456.'); log(body.email, 'client', 'Signed in'); return { session: 'demo' };
       case 'me': return JSON.parse(JSON.stringify({ client: S.client, member: S.member, members: S.member.role === 'owner' ? S.members : [], vetting: S.vetting,
-        oems: S.oems.map(function (o) { return { id: o.id, slug: o.slug, name: o.name, kind: o.kind, regions: o.regions, product_lines: o.product_lines, required_docs: o.required_docs, required_categories: o.required_categories, partner_of: o.partner_of }; }),
+        oems: S.oems.filter(function (o) { return o.kind === 'oem'; }).map(function (o) { return { id: o.id, slug: o.slug, name: o.name, kind: o.kind, regions: o.regions, product_lines: o.product_lines, required_docs: o.required_docs, required_categories: o.required_categories, partner_of: o.partner_of }; }),
         prefs: Object.keys(S.prefs).map(function (k) { return { oem_id: k, choice: S.prefs[k] }; }),
         documents: S.documents, doc_types: DOC_TYPES, categories: CATEGORIES, consent: S.consent, authorizations: S.authorizations,
         releases: S.releases.filter(function (r) { return r.status === 'released' || r.status === 'acknowledged'; }),
@@ -254,7 +251,7 @@
       case 'docs/upload': {
         var t = docType(body.doc_key); if (!t) fail('Unknown document type.');
         S.documents.forEach(function (x) { if (x.doc_key === body.doc_key && x.status !== 'superseded') x.status = x.status === 'verified' ? 'superseded' : (x.status === 'rejected' ? 'superseded' : x.status); });
-        var nd = { id: id('doc'), doc_key: body.doc_key, file_name: body.file_name, size_bytes: body.size || 0, sha256: fakeHash(), status: 'received', uploaded_by: who, uploaded_at: new Date().toISOString(),
+        var nd = { id: id('doc'), doc_key: body.doc_key, title: body.title || null, file_name: body.file_name, size_bytes: body.size || 0, sha256: fakeHash(), status: 'received', uploaded_by: who, uploaded_at: new Date().toISOString(),
           expires_on: t.validity_months ? d(t.validity_months * 30) : null };
         S.documents.unshift(nd); log(who, 'client', 'Uploaded ' + t.label, body.file_name); break;
       }
