@@ -59,11 +59,15 @@
       '</div>';
   }
 
+  // Forms the client never provides: we fill these from the questionnaire (Amanda, Dec 8 2026).
+  var WE_PREP = { eus: 1, dcAttest: 1, credit_app: 1, tax_form: 1 };
+  function weFill(t) { return !!(t.form || WE_PREP[t.key]); }
+
   // ---------- overview ----------
   function needDocs() {
     if (!st.me) return 0;
     var req = {}; st.me.oems.forEach(function (o) { if (prefOf(o.id) === 'open') o.required_docs.forEach(function (k) { req[k] = 1; }); });
-    return Object.keys(req).filter(function (k) { if (isFormDoc(k)) return false; var x = currentDoc(k); return !x || x.status === 'rejected' || (x.expires_on && daysTo(x.expires_on) < 0); }).length;
+    return Object.keys(req).filter(function (k) { if (isFormDoc(k) || WE_PREP[k]) return false; var x = currentDoc(k); return !x || x.status === 'rejected' || (x.expires_on && daysTo(x.expires_on) < 0); }).length;
   }
   function overview() {
     var me = st.me, a = activeAuth(), open = me.oems.filter(function (o) { return prefOf(o.id) === 'open'; });
@@ -106,12 +110,12 @@
       me.categories.filter(function (c) { return byCat[c.key]; }).map(function (c) {
         return '<div class="cat"><h4>' + esc(c.label) + (c.restricted ? ' · shared only with an OEM that requires it' : '') + '</h4>' + byCat[c.key].map(function (t) {
           var x = currentDoc(t.key), need = required[t.key];
-          var badge = !x ? (need ? '<span class="pill warn">Needed</span>' : '<span class="pill">Optional</span>')
+          var badge = !x ? (weFill(t) ? '<span class="pill gold">We fill this</span>' : need ? '<span class="pill warn">Needed</span>' : '<span class="pill">Optional</span>')
             : x.status === 'verified' ? (x.expires_on && daysTo(x.expires_on) < 0 ? '<span class="pill err">Expired</span>' : x.expires_on && daysTo(x.expires_on) <= 30 ? '<span class="pill warn">Renew soon</span>' : '<span class="pill ok"><span class="dot"></span>Verified</span>')
             : x.status === 'rejected' ? '<span class="pill err">Needs a new copy</span>' : '<span class="pill gold">In review</span>';
           return '<div class="doc"><div><div class="lab">' + esc(t.label) + '</div><div class="file">' +
-            (!x && t.form ? 'Produced from your questionnaire answers and signed in the OEM forms tab' + (need ? '. Needed by ' + esc(need.join(', ')) : '') : x ? esc(x.file_name) + ' · ' + fmtDate(x.uploaded_at) + (x.expires_on ? ' · valid to ' + fmtDate(x.expires_on) : '') + (x.review_note ? '<br><span style="color:var(--err)">' + esc(x.review_note) + '</span>' : '') : (need ? 'Needed by ' + esc(need.join(', ')) : 'Upload if you have it')) +
-            '</div></div>' + badge + (t.form ? '<button class="btn sm ghost" data-tab="forms">Sign in OEM forms</button>' : canUpload() ? '<label class="drop">' + (x ? 'Replace' : 'Upload') + '<input type="file" data-up="' + esc(t.key) + '" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt"></label>' : '<span></span>') + '</div>';
+            (!x && t.form ? 'Produced from your questionnaire answers and signed in the OEM forms tab' + (need ? '. Needed by ' + esc(need.join(', ')) : '') : !x && WE_PREP[t.key] ? 'Nothing to upload. We fill this form from your questionnaire answers when an OEM needs it, and you only sign it' + (need ? '. Needed by ' + esc(need.join(', ')) : '') : x ? esc(x.file_name) + ' · ' + fmtDate(x.uploaded_at) + (x.expires_on ? ' · valid to ' + fmtDate(x.expires_on) : '') + (x.review_note ? '<br><span style="color:var(--err)">' + esc(x.review_note) + '</span>' : '') : (need ? 'Needed by ' + esc(need.join(', ')) : 'Upload if you have it')) +
+            '</div></div>' + badge + (t.form ? '<button class="btn sm ghost" data-tab="forms">Sign in OEM forms</button>' : WE_PREP[t.key] ? '<span></span>' : canUpload() ? '<label class="drop">' + (x ? 'Replace' : 'Upload') + '<input type="file" data-up="' + esc(t.key) + '" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt"></label>' : '<span></span>') + '</div>';
         }).join('') + '</div>';
       }).join('') + '</section>';
   }
@@ -290,11 +294,12 @@
               signed: x && x.status === 'verified' ? '<span class="pill ok"><span class="dot"></span>Signed and verified</span>' : '<span class="pill gold">Signed. In review</span>',
               ready: '<span class="pill warn">Ready for your signature</span>', resign: '<span class="pill err">Answers changed. Sign again</span>',
               needs_answers: '<span class="pill">' + f.open.length + ' answer' + (f.open.length > 1 ? 's' : '') + ' needed</span>',
-              waiting_site: '<span class="pill gold">Waiting on the data center</span>' }[f.status];
+              waiting_site: '<span class="pill gold">Waiting on the data center</span>', waiting_desk: '<span class="pill gold">Waiting on order details</span>' }[f.status];
             var who = f.signer === 'data_center' ? 'Signed by the data center owner or operator' : 'Signed by an owner or authorized signer';
             var detail = f.status === 'signed' ? 'Signed by ' + esc(f.signed.signer) + ' on ' + fmtDate(f.signed.signed_at) + '.'
               : f.status === 'needs_answers' ? 'Answer the open questions and this form is ready.'
               : f.status === 'waiting_site' ? (f.site_contact.name ? esc(f.site_contact.name) + (f.site_contact.title ? ', ' + esc(f.site_contact.title) : '') + (f.site_contact.company ? ' at ' + esc(f.site_contact.company) : '') + ' signs this. ' : '') + 'We send them a private signing link only after we confirm the contact with you.'
+              : f.status === 'waiting_desk' ? 'We add the order details this form needs' + (f.waiting_on && f.waiting_on.length ? ' (' + esc(f.waiting_on.join(', ')) + ')' : '') + ' once your order is placed. Then it is ready for your signature.'
               : f.status === 'resign' ? 'You changed an answer this form used after it was signed. Check the new version and sign again.'
               : who + '.' + (f.per_po ? ' Signed for each purchase order.' : '');
             var btns = (f.sample && !ex ? '<a class="btn sm ghost" href="' + esc(f.sample) + '" target="_blank" rel="noopener">Open pre-filled form</a>' : '') +
@@ -343,7 +348,7 @@
     if (a === 'fcode') { var sg = st.signing; sg.sig = document.getElementById('fsig').value.trim(); sg.title = document.getElementById('fttl').value.trim(); sg.read = document.getElementById('fread').checked;
       if (!sg.read) return toast('Please confirm you have read the pre-filled form.', true);
       if (sg.sig.toLowerCase() !== st.me.member.name.toLowerCase()) return toast('Type your full name exactly as shown: ' + st.me.member.name, true);
-      api('authorize/code').then(function () { sg.sent = true; render(); toast('Code sent to ' + st.me.member.email); }).catch(function (x) { toast(x.message, true); }); }
+      api(DEMO ? 'authorize/code' : 'forms/code', { key: sg.key }).then(function () { sg.sent = true; render(); toast('Code sent to ' + st.me.member.email); }).catch(function (x) { toast(x.message, true); }); }
     if (a === 'fsigngo') { var sg2 = st.signing; api('forms/sign', { key: sg2.key, signature_text: sg2.sig, signer_title: sg2.title, code: document.getElementById('fcd').value.trim() })
       .then(function () { st.signing = null; toast('Signed. Our desk will check it before it can go to the OEM.'); return refresh(); }).catch(function (x) { toast(x.message, true); }); }
     if (a === 'revoke') { st.revoking = true; render(); }
