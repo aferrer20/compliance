@@ -41,13 +41,14 @@
         q(sb.from('hub_doc_types').select('*').order('sort')),
         q(sb.from('hub_oem_inventory').select('oem_id,product_family,units,as_of,valid_until').gte('as_of', new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10)).order('as_of', { ascending: false })),
         q(sb.from('hub_form_instances').select('id,template_key,status,needs_resign,signer_name,signer_email,signed_at,po_ref,created_at,hub_form_templates(title,oem_slug,signer)').eq('client_id', clientId).neq('status', 'superseded').order('created_at', { ascending: false })),
-        q(sb.from('hub_screenings').select('id,template_key,status,score,hard_stop,completed_by,completed_at,intake_revision').eq('client_id', clientId).neq('status', 'superseded'))
+        q(sb.from('hub_screenings').select('id,template_key,status,score,hard_stop,completed_by,completed_at,intake_revision').eq('client_id', clientId).neq('status', 'superseded')),
+        q(sb.from('hub_audit').select('at,actor,target,detail').eq('client_id', clientId).eq('action', 'client.update_sent').neq('target', 'resume').order('id', { ascending: false }).limit(40))
       ]).then(function (r) {
         var c = r[0], oems = r[1], prefs = {}, auth = r[3][0] || null, docs = r[4], inv = {};
         r[2].forEach(function (p) { prefs[p.oem_id] = p.choice; });
         r[8].forEach(function (i) { if (!inv[i.oem_id]) inv[i.oem_id] = { family: i.product_family, units: i.units, as_of: i.as_of }; });
         return (c.vetting_id ? q(sb.from('vetting_submissions').select('ref,status,approval_expires').eq('id', c.vetting_id).single()) : Promise.resolve({ status: 'none' })).then(function (vet) {
-          var D = { live_forms: r[9], live_screenings: r[10], client: c, vetting: vet, auth: auth, documents: docs, doc_types: r[7], categories: window.HUB_CATEGORIES || [], audit: r[6].map(function (e) { return { at: e.at, actor: e.actor, kind: e.actor_kind, action: e.action, target: e.target }; }),
+          var D = { live_forms: r[9], live_screenings: r[10], updates: r[11].map(function (u) { return { at: u.at, kind: u.target, oem: u.detail && u.detail.oem, message: u.detail && u.detail.message, actor: u.actor, sent: u.detail && u.detail.sent, recipients: u.detail && u.detail.recipients }; }), client: c, vetting: vet, auth: auth, documents: docs, doc_types: r[7], categories: window.HUB_CATEGORIES || [], audit: r[6].map(function (e) { return { at: e.at, actor: e.actor, kind: e.actor_kind, action: e.action, target: e.target }; }),
             releases: r[5].map(function (x) { var o = oems.filter(function (y) { return y.id === x.oem_id; })[0]; x.oem_name = o ? o.name : 'OEM'; return x; }) };
           return Promise.all(oems.map(function (o) {
             var pkg = pkgFor(o, auth, docs, r[7]);
@@ -72,6 +73,7 @@
       approve: function (id) { return q(sb.from('hub_releases').update({ status: 'approved' }).eq('id', id)); },
       withdraw: function (id, reason) { return q(sb.from('hub_releases').update({ status: 'withdrawn', withdraw_reason: reason }).eq('id', id)); },
       ack: function (id) { return q(sb.from('hub_releases').update({ status: 'acknowledged' }).eq('id', id)); },
+      notify: function (kind, message) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/notify', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, kind: kind, message: message }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
       send: function (id) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/release', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ release_id: id }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
       verifyChain: function () { return q(sb.rpc('hub_audit_verify')); }
     };
@@ -87,6 +89,7 @@
     withdraw: function (id, r) { return wrap(function () { window.HubDemo.desk.withdraw(id, r); }); },
     ack: function (id) { return wrap(function () { window.HubDemo.desk.ack(id); }); },
     send: function (id) { return wrap(function () { window.HubDemo.desk.send(id); }); },
+    notify: function (k, m) { return wrap(function () { window.HubDemo.desk.notify(k, m); }); },
     verifyChain: function () { return Promise.resolve([]); },
     siteSigned: function (k) { return wrap(function () { window.HubDemo.desk.siteSigned(k); }); },
     screen: function (k, a, done) { return wrap(function () { window.HubDemo.desk.screen(k, a, done); }); },
@@ -103,7 +106,7 @@
       '<span class="client-mark">Compliance desk' + (DEMO ? '<span class="view-switch" style="margin-left:10px">' + ['analyst', 'approver', 'admin'].map(function (r) { return '<button data-as="' + r + '" aria-pressed="' + (role === r) + '">' + r[0].toUpperCase() + r.slice(1) + '</button>'; }).join('') + '</span>' : '<br><b>' + esc(D.email() || '') + ' · ' + esc(role || '') + '</b>') + '</span></div>' +
       '<div class="hub-hero"><div class="eyebrow">OEM releases</div><h1>Release only what the client signed for.</h1><p>Each package is checked against the client\'s signed authorization, OEM choices, verified documents and vetting at the moment it is prepared, approved and sent. A second person approves every release.</p>' +
       (st.clients.length > 1 ? '<div class="field" style="max-width:360px;margin-top:14px"><select id="pick">' + st.clients.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === st.clientId ? ' selected' : '') + '>' + esc(c.legal_name) + ' · ' + esc(c.ref) + '</option>'; }).join('') + '</select></div>' : '') +
-      '<nav class="hub-tabs">' + [['matrix', 'Who can receive']].concat(!DEMO || window.HUB_QUESTIONS ? [['forms', 'Forms and screening']] : []).concat([['releases', 'Release log'], ['docs', 'Document review'], ['audit', 'Audit']]).map(function (t) { return '<button data-v="' + t[0] + '" aria-selected="' + (st.view === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</nav></div></div></header>' +
+      '<nav class="hub-tabs">' + [['matrix', 'Who can receive']].concat(!DEMO || window.HUB_QUESTIONS ? [['forms', 'Forms and screening']] : []).concat([['releases', 'Release log'], ['updates', 'Client updates'], ['docs', 'Document review'], ['audit', 'Audit']]).map(function (t) { return '<button data-v="' + t[0] + '" aria-selected="' + (st.view === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</nav></div></div></header>' +
       '<main class="hub-main"><div class="wrap">' + inner + '</div></main>';
   }
   function head() {
@@ -149,6 +152,20 @@
           '<td style="white-space:nowrap">' + (x.status === 'received' ? '<button class="btn sm" data-vok="' + esc(x.id) + '">Verify</button> <button class="btn sm ghost" data-vrj="' + esc(x.id) + '">Send back</button>' : '') + rej + '</td></tr>';
       }).join('') + '</table></section>';
   }
+  // ---------- co-branded status updates to the client (owners and signers), each with a one-click link to their file ----------
+  var KINDS = [['in_review', 'In the compliance review'], ['info_needed', 'The reviewers asked for more'], ['approved', 'Compliance review complete'], ['reminder', 'Reminder: items still open'], ['update', 'General update']];
+  function kindLabel(k) { var x = KINDS.filter(function (y) { return y[0] === k; })[0]; return x ? x[1] : k === 'submitted' ? 'Questionnaire complete (automatic)' : k; }
+  function updatesView() {
+    var ups = st.data.updates || [];
+    return head() + '<div class="grid g2"><section class="card"><div class="kicker">Keep the client in the loop</div><h2>Send an update</h2>' +
+      '<p class="sub">Goes to the client\'s owners and signers in the CN and SSP design, with the note that NVIDIA and the manufacturer set the review timing, and a one-click link back to their file. Never name a distributor or supply partner here.' + (DEMO ? ' Demo: nothing is sent.' : ' While the hub is in dry run, every email goes only to the dry-run inbox.') + '</p>' +
+      '<div class="field"><label for="ukind">Kind of update</label><select id="ukind">' + KINDS.map(function (k) { return '<option value="' + k[0] + '">' + k[1] + '</option>'; }).join('') + '</select></div>' +
+      '<div class="field"><label for="umsg">Message to the client (needed for "asked for more" and general updates)</label><textarea id="umsg" rows="5" placeholder="For example: The reviewers asked for the data center\'s street address and the expected installation date."></textarea></div>' +
+      '<button class="btn" data-a="notify">Send update</button></section>' +
+      '<section class="card"><div class="kicker">History</div><h2>' + (ups.length ? ups.length + ' update' + (ups.length > 1 ? 's' : '') + ' sent' : 'Nothing sent yet') + '</h2><ul class="tl">' +
+      ups.map(function (u) { return '<li><time>' + fmtTime(u.at) + '</time><span><b>' + esc(kindLabel(u.kind)) + '</b>' + (u.oem ? ' · ' + esc(u.oem) : '') + (u.message ? '<br><span class="small">' + esc(u.message) + '</span>' : '') + '<br><span class="small muted">' + esc(u.actor || '') + (u.recipients != null ? ' · ' + (u.sent || 0) + ' of ' + u.recipients + ' emailed' : '') + '</span></span></li>'; }).join('') + '</ul></section></div>';
+  }
+
   function audit() {
     return head() + '<section class="card"><div class="spread"><div><div class="kicker">Audit</div><h2>Tamper-evident log</h2><p class="sub">Each entry is chained to the one before it with a SHA-256 hash, so any edit or deletion shows up when the chain is checked.</p></div><button class="btn ghost" data-a="chain">Check the chain</button></div><ul class="tl">' +
       st.data.audit.map(function (e) { return '<li><time>' + fmtTime(e.at) + '</time><span>' + esc(e.action) + (e.target ? ' <span class="muted">· ' + esc(e.target) + '</span>' : '') + '<br><span class="small muted">' + esc(e.actor) + ' · ' + esc(e.kind) + '</span></span></li>'; }).join('') + '</ul></section>';
@@ -192,7 +209,7 @@
   }
   function render() {
     if (!st.data) return;
-    root.innerHTML = frame({ matrix: matrix, forms: formsView, releases: releases, docs: docs, audit: audit }[st.view]());
+    root.innerHTML = frame({ matrix: matrix, forms: formsView, releases: releases, updates: updatesView, docs: docs, audit: audit }[st.view]());
   }
   function load() { return D.data(st.clientId).then(function (d) { st.data = d; render(); }); }
   function run(p, ok) { return p.then(function () { if (ok) toast(ok); return load(); }).catch(function (e) { toast(e.message, true); }); }
@@ -207,7 +224,7 @@
     if (ds.scrsave) run(D.screen(ds.scrsave, st.scr[ds.scrsave] || {}, false), 'Draft saved.');
     if (ds.scrdone) run(D.screen(ds.scrdone, st.scr[ds.scrdone] || {}, true), 'Screening completed.');
     if (ds.rescr) { st.scr[ds.rescr] = {}; run(D.rescreen(ds.rescr), 'New screening started.'); }
-    if (ds.send) run(D.send(ds.send), DEMO ? 'Marked released (demo: nothing was sent).' : 'Sent to the OEM and logged.');
+    if (ds.send) run(D.send(ds.send), DEMO ? 'Marked released (demo: nothing was sent).' : 'Sent to the OEM and logged. The client was emailed that their file is in review.');
     if (ds.ack) run(D.ack(ds.ack), 'Receipt recorded.');
     if (ds.wd) { st.withdrawing = ds.wd; render(); }
     if (ds.wdno) { st.withdrawing = null; render(); }
@@ -216,6 +233,7 @@
     if (ds.vrj) { st.rejecting = ds.vrj; render(); }
     if (ds.rjno) { st.rejecting = null; render(); }
     if (ds.rjgo) run(D.verifyDoc(ds.rjgo, false, (document.getElementById('rjn').value || '').trim()), 'Sent back to the client.').then(function () { st.rejecting = null; render(); });
+    if (ds.a === 'notify') { var uk = document.getElementById('ukind').value, um = (document.getElementById('umsg').value || '').trim(); run(D.notify(uk, um), DEMO ? 'Update recorded (demo: nothing was sent).' : 'Update sent to the client and logged.'); }
     if (ds.a === 'chain') D.verifyChain().then(function (b) { toast(b && b.length ? 'Chain broken at entry ' + b[0].broken_at + '. Escalate to an admin.' : 'Chain intact: no entry has been changed or removed.', b && b.length); }).catch(function (x) { toast(x.message, true); });
   });
   root.addEventListener('change', function (e) {

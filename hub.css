@@ -159,3 +159,18 @@ table.t tr:hover td{background:#FDFBF7}
 .signpanel{background:var(--wash);border:1px solid #E8D9B5;border-radius:8px;padding:14px 16px;margin:4px 0 12px}
 .score{font:600 26px var(--sans);color:var(--navy)}.score.stop{color:var(--err)}
 @media (max-width:760px){.qwrap{grid-template-columns:1fr}.qnav{position:static;flex-direction:row;overflow-x:auto}.form-row{flex-direction:column}.fr-right{align-items:flex-start;min-width:0}}
+
+/* NVIDIA compliance review card: journey, timing note, updates timeline */
+.review .journey { list-style: none; margin: 12px 0 0; padding: 0; }
+.review .journey li { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line-2); font-size: 14px; }
+.review .journey li:first-child { border-top: 0; }
+.review .journey .dot { flex: 0 0 24px; height: 24px; border-radius: 12px; border: 1px solid #CFC6B3; display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; }
+.review .journey li.done .dot { background: #D2B67E; border-color: #D2B67E; color: #0E1C3A; }
+.review .journey li.now .dot { background: #0E1C3A; border-color: #0E1C3A; }
+.review .journey li.now .dot::after { content: ""; width: 8px; height: 8px; border-radius: 4px; background: #D2B67E; }
+.review .journey li.now { font-weight: 700; color: #0E1C3A; }
+.review .journey li.next { color: #8A8F9C; }
+.review .note { margin-top: 16px; background: #F8F5EE; border-left: 4px solid #D2B67E; padding: 14px 16px; font-size: 13px; line-height: 1.6; color: #2B3650; border-radius: 0 6px 6px 0; }
+.review .timeline { list-style: none; margin: 12px 0 0; padding: 0 0 0 16px; border-left: 2px solid #E3DCCD; }
+.review .timeline li { position: relative; padding: 0 0 14px 6px; }
+.review .timeline li::before { content: ""; position: absolute; left: -23px; top: 4px; width: 10px; height: 10px; border-radius: 5px; background: #D2B67E; border: 2px solid #fff; }

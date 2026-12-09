@@ -1,0 +1,15 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex,nofollow"><title>Compliance Hub setup</title>
+<style>body{font:15px Helvetica,Arial,sans-serif;background:#0E1C3A;color:#F8F5EE;padding:32px}select,input,button{font:inherit;margin:6px 0;display:block}button{background:#D2B67E;color:#0E1C3A;border:0;padding:8px 16px;border-radius:4px}#out{margin-top:14px;white-space:pre-wrap}</style></head>
+<body><h1>Compliance Hub setup</h1><p>Stores an approved OEM form template. Only the exact approved file is accepted.</p>
+<select id="k"><option>dell-kyc</option><option>lenovo-euc</option><option>lenovo-dca</option><option>smc-eus</option><option>smc-aic-hq</option><option>smc-dca</option><option>giga-soa</option><option>spec</option></select>
+<input type="file" id="f" ><button id="go">Store template</button><div id="out"></div>
+<script>
+document.getElementById('go').onclick = function () {
+  var f = document.getElementById('f').files[0], k = document.getElementById('k').value, o = document.getElementById('out');
+  if (!f) { o.textContent = 'Choose a file.'; return; }
+  o.textContent = 'Sending ' + k + '...';
+  fetch('https://stpkhpxhqzgruorrupaw.supabase.co/functions/v1/compliance-hub?r=admin/template&key=' + encodeURIComponent(k), { method: 'POST', body: f })
+    .then(function (r) { return r.text().then(function (t) { o.textContent = 'RESULT ' + k + ' ' + r.status + ' ' + t; }); })
+    .catch(function (e) { o.textContent = 'ERROR ' + e.message; });
+};
+</script></body></html>

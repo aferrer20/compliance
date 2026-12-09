@@ -45,7 +45,7 @@
       '<span class="lockup"><img class="cn" src="assets/brand/cn-white.png" alt="The Chief Negotiators"><span class="bar"></span><img class="ssp" src="assets/brand/ssp-white.png" alt="Strategic Supply Partners"></span>' +
       (c ? '<span class="client-mark"><span>Prepared for<br><b>' + esc(name) + '</b></span><span class="logo">' + esc(initials) + '</span></span>' : '<span class="secure"><i></i>Secure client portal</span>') +
       '</div>' + (me ? '<div class="hub-hero"><div class="eyebrow">Compliance Hub · ' + esc(c.ref) + '</div><h1>One compliance file. Released only where you say.</h1>' +
-      '<p>Keep your company information and documents current in one place, choose the manufacturers you are open to, and sign once to let us share your file with them. You can see every release and change your mind at any time.</p>' +
+      '<p>Keep your company information and documents current in one place, choose the manufacturers you are open to, and sign once to let us share your file with them. You can see every release and change your mind at any time. NVIDIA and the manufacturer run the compliance review and set its timing; we keep you updated at every step.</p>' +
       '<nav class="hub-tabs" role="tablist">' + tabs.map(function (t) { return '<button role="tab" data-tab="' + esc(t[0]) + '" aria-selected="' + (st.tab === t[0]) + '">' + t[1] + (t[2] ? '<span class="n">' + t[2] + '</span>' : '') + '</button>'; }).join('') + '</nav></div>' : '') +
       '</div></header><main class="hub-main"><div class="wrap">' + inner + '</div></main>' +
       '<footer class="hub-foot"><div class="wrap">Chief Negotiators LLC · Strategic Supply Partners Pty Ltd · <a href="privacy.html">Privacy</a>' + (me ? ' · Signed in as ' + esc(me.member.email) + ' · <a href="#" data-a="signout">Sign out</a>' : '') + '</div></footer>';
@@ -53,7 +53,7 @@
 
   // ---------- sign in ----------
   function signin() {
-    return '<div class="signin"><div class="kicker">Client sign-in</div><h2>Your Compliance Hub</h2><p class="muted small">Enter the email address we invited. We send a one-time code each time you sign in, so there is no password to keep.</p>' +
+    return '<div class="signin"><div class="kicker">Client sign-in</div><h2>Your Compliance Hub</h2><p class="muted small">Enter the email address we invited. We send a one-time code each time you sign in, so there is no password to keep. Every email we send you also has a one-click link back to your file.</p>' +
       (!st.codeSent ? '<div class="field"><label for="em">Work email</label><input id="em" type="email" autocomplete="email" value="' + esc(st.email || (DEMO ? 'jordan@northwind.example' : '')) + '"></div><button class="btn" data-a="code">Email me a code</button>'
         : '<div class="field"><label for="cd">Six-digit code sent to ' + esc(st.email) + '</label><input id="cd" inputmode="numeric" maxlength="6" autocomplete="one-time-code"' + (DEMO ? ' placeholder="Demo code: 123456"' : '') + '></div><div class="row"><button class="btn" data-a="verify">Sign in</button><button class="btn ghost" data-a="back">Use another email</button></div>') +
       '</div>';
@@ -96,8 +96,23 @@
       (rel.length ? '<table class="t"><tr><th>OEM</th><th>Shared</th><th>When</th></tr>' + rel.slice(0, 5).map(function (r) { return '<tr><td><b>' + esc(oemName(r.oem_id)) + '</b><div class="small muted">' + esc(r.purpose || '') + '</div></td><td class="small">' + r.categories.map(catLabel).map(esc).join(', ') + '</td><td class="small">' + fmtDate(r.released_at) + (r.status === 'acknowledged' ? '<br><span class="pill ok">Received</span>' : '') + '</td></tr>'; }).join('') + '</table>' : '<p class="muted small">Nothing has been shared. ' + (a ? 'We will prepare a package when an OEM you are open to has stock that fits your order.' : 'Sign the authorization when you are ready.') + '</p>') +
       '</section></div>' +
       (expiring.length ? '<section class="card" style="margin-top:18px"><div class="kicker">Coming up</div><h3>Documents to renew</h3>' + expiring.map(function (x) { var n = daysTo(x.expires_on); return '<div class="spread small" style="padding:8px 0;border-top:1px solid var(--line-2)"><span>' + esc(docLabel(x.doc_key)) + '</span><span class="pill ' + (n < 0 ? 'err' : 'warn') + '">' + (n < 0 ? 'Expired ' + fmtDate(x.expires_on) : 'Expires ' + fmtDate(x.expires_on)) + '</span></div>'; }).join('') + '</section>' : '') +
+      reviewCard() +
       '<section class="card" style="margin-top:18px"><div class="spread"><div><div class="kicker">Next step</div><h3>' + (firstOpen < 0 ? 'Nothing needed from you right now' : esc(steps[firstOpen][0])) + '</h3></div>' +
       (firstOpen >= 0 ? '<button class="btn gold" data-tab="' + steps[firstOpen][3] + '">Continue</button>' : '') + '</div></section>';
+  }
+
+  // ---------- the NVIDIA compliance review: where the file stands and every update we have sent ----------
+  var UPD = { submitted: 'Questionnaire complete', in_review: 'Sent to the compliance review', info_needed: 'The reviewers asked for more', approved: 'Compliance review complete', reminder: 'Reminder', update: 'Update from our desk' };
+  function reviewCard() {
+    var me = st.me, j = me.journey, ups = me.updates || [];
+    if (!j && !me.review_note) return '';
+    return '<section class="card review" style="margin-top:18px"><div class="grid g2"><div><div class="kicker">NVIDIA compliance review</div><h2>Your journey</h2>' +
+      (j ? '<ol class="journey">' + j.map(function (s) { return '<li class="' + s[1] + '"><span class="dot">' + (s[1] === 'done' ? '✓' : '') + '</span><span>' + esc(s[0]) + (s[1] === 'now' ? ' <span class="pill gold">Now</span>' : '') + '</span></li>'; }).join('') + '</ol>' : '') +
+      (me.review_note ? '<div class="note"><b>How long does it take?</b><br>' + esc(me.review_note) + '</div>' : '') + '</div>' +
+      '<div><div class="kicker">Updates</div><h2>' + (ups.length ? 'Latest from our desk' : 'No updates yet') + '</h2>' +
+      (ups.length ? '<ul class="timeline">' + ups.slice(0, 8).map(function (u) { return '<li><div class="small muted">' + fmtTime(u.at) + '</div><b>' + esc(UPD[u.kind] || 'Update') + (u.oem ? ': ' + esc(u.oem) : '') + '</b>' + (u.message ? '<div class="small" style="white-space:pre-wrap">' + esc(u.message) + '</div>' : '') + '</li>'; }).join('') + '</ul>'
+        : '<p class="muted small">We email you at every step, and each update shows here too. You never have to chase us for news.</p>') +
+      '</div></div></section>';
   }
 
   // ---------- documents ----------
@@ -278,6 +293,7 @@
           '<div class="used">Used by ' + Object.keys(oemsUsing).map(function (n) { return '<span class="tag">' + esc(n) + '</span>'; }).join('') + '</div></div>';
       }).join('') +
       (ro ? '<p class="small muted">You have view access, so answers are read-only.</p>' : '<div class="row" style="margin-top:14px"><button class="btn" data-a="qsave"' + (dirty ? '' : ' disabled') + '>Save answers</button>' +
+        (dirty ? '' : '<button class="btn ghost" data-a="qlater">Email me a link to finish later</button>') +
         (dirty ? '<button class="btn ghost" data-a="qundo">Undo changes</button><span class="small muted">' + dirty + ' unsaved</span>' : '<span class="small muted">' + (me.intake.updated_at ? 'Saved ' + fmtTime(me.intake.updated_at) : '') + '</span>') + '</div>') +
       '</section></div>';
   }
@@ -359,7 +375,9 @@
     if (a === 'verify') api('auth/verify', { email: st.email, code: document.getElementById('cd').value.trim() }).then(function (r) { store.set(SKEY, r.session); return refresh(); }).catch(function (x) { toast(x.message, true); });
     if (a === 'signout') api('auth/signout').finally(function () { store.del(SKEY); st.me = null; st.codeSent = false; render(); });
     if (a === 'newauth') { st.auth.step = 1; render(); }
-    if (a === 'qsave') return api('intake/save', { answers: st.qdraft }).then(function (r) { st.qdraft = {}; toast(r.flagged && r.flagged.length ? 'Saved. ' + r.flagged.length + ' signed form' + (r.flagged.length > 1 ? 's need' : ' needs') + ' signing again.' : 'Saved.'); return refresh(); }).catch(function (x) { toast(x.message, true); });
+    if (a === 'qlater') return api('link/email').then(function (r) { toast(r.emailed ? 'Sent. Check your inbox for a one-click link back to your file.' : (r.note || 'Check your inbox.')); }).catch(function (x) { toast(x.message, true); });
+    if (a === 'qsave') return api('intake/save', { answers: st.qdraft }).then(function (r) { st.qdraft = {}; toast((r.flagged && r.flagged.length ? 'Saved. ' + r.flagged.length + ' signed form' + (r.flagged.length > 1 ? 's need' : ' needs') + ' signing again.' : 'Saved.') +
+      (r.emailed === 'submitted' ? ' Questionnaire complete. We emailed you what happens next.' : r.emailed === 'resume' ? ' We emailed you a link back to your file.' : '')); return refresh(); }).catch(function (x) { toast(x.message, true); });
     if (a === 'qundo') { st.qdraft = {}; render(); }
     if (a === 'ownadd' || a === 'ownrm') { var qa = ans(), list = (qa[t.dataset.own] || []).map(function (r) { return { name: r.name, pct: r.pct, country: r.country }; }); if (a === 'ownadd') list.push({ name: '', pct: '', country: '' }); else list.splice(+t.dataset.i, 1); st.qdraft[t.dataset.own] = list; render(); }
     if (a === 'goq') { var q1 = st.me.questionnaire.questions.filter(function (q) { return q.id === t.dataset.q1; })[0]; st.tab = 'questionnaire'; if (q1) st.qsec = q1.section; render(); window.scrollTo(0, 0); }
@@ -401,6 +419,14 @@
   });
   root.addEventListener('input', function (e) { if (e.target.id === 'sig') { A().sig = e.target.value; var l = root.querySelector('.sigline'); if (l) l.textContent = e.target.value; } });
 
-  window.HubClient = { start: function () { if (store.get(SKEY)) refresh().catch(function () { render(); }); else render(); }, reset: function () { st.me = null; }, refresh: function () { if (st.me) refresh(); } };
+  function resume() {   // one-click link from one of our emails: ?resume=<token>&tab=<tab>
+    var q = new URLSearchParams(location.search), tok = q.get('resume'), tab = q.get('tab');
+    if (!tok) return false;
+    try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) { /* keep going */ }
+    api('auth/link', { token: tok }).then(function (r) { store.set(SKEY, r.session); if (/^(overview|questionnaire|forms|documents|authorize|oems|activity|team)$/.test(tab || '')) st.tab = tab; return refresh(); })
+      .catch(function (x) { if (store.get(SKEY)) return refresh().catch(function () { render(); }); render(); toast(x.message, true); });
+    return true;
+  }
+  window.HubClient = { start: function () { if (resume()) return; if (store.get(SKEY)) refresh().catch(function () { render(); }); else render(); }, reset: function () { st.me = null; }, refresh: function () { if (st.me) refresh(); } };
   if (!window.HUB_DEFER_START) window.HubClient.start();
 })();

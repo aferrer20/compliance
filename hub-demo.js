@@ -132,6 +132,16 @@
   function openFor(f) { var a = S.intake.answers; return f.depends.filter(function (i) { var q = qById(i); return q && q.required && applies(q, a) && !has(a[i]); }); }
   function docKeyFor(formKey) { for (var k = 0; k < DOC_TYPES.length; k++) if (DOC_TYPES[k].form === formKey) return DOC_TYPES[k].key; return null; }
   function siteSigns(f) { return f.signer === 'data_center' && S.intake.answers['dc.third_party'] !== 'no'; }
+  var REVIEW_NOTE = "Your GPU order goes through NVIDIA's compliance review, which NVIDIA runs with the manufacturer. They decide how long it takes, so we can't speed it up or promise a date. What we can do is send them a complete file, answer their questions quickly, and keep you updated at every step.";
+  function journey() {
+    if (!Q) return null;
+    var rows = formRows(), open = rows.some(function (f) { return f.status === 'needs_answers'; }), sign = rows.some(function (f) { return f.signer === 'client' && (f.status === 'ready' || f.status === 'resign'); });
+    var rel = S.releases.some(function (r) { return r.status === 'released' || r.status === 'acknowledged'; });
+    var done = [!open, !open && !sign, S.authorizations.some(function (a) { return a.status === 'active'; }), rel, rel && (S.updates || []).some(function (u) { return u.kind === 'approved'; })];
+    var first = done.indexOf(false);
+    return ['Answer the questionnaire', 'Sign your pre-filled forms', 'Sign the release authorization', 'Our desk checks your file', 'NVIDIA and manufacturer compliance review']
+      .map(function (l, i) { return [l, done[i] ? 'done' : i === first ? 'now' : 'next']; });
+  }
   function formRows() {
     if (!Q) return [];
     return Q.forms.map(function (f) {
@@ -213,7 +223,9 @@
         documents: S.documents, doc_types: DOC_TYPES, categories: CATEGORIES, consent: S.consent, authorizations: S.authorizations,
         releases: S.releases.filter(function (r) { return r.status === 'released' || r.status === 'acknowledged'; }),
         audit: S.audit.slice(0, 40),
-        questionnaire: Q ? { version: Q.version, sections: Q.sections, questions: Q.questions } : null, intake: S.intake, forms: formRows() }));
+        questionnaire: Q ? { version: Q.version, sections: Q.sections, questions: Q.questions } : null, intake: S.intake, forms: formRows(),
+        review_note: REVIEW_NOTE, journey: journey(), updates: (S.updates || []).slice().reverse() }));
+      case 'link/email': log(who, 'client', 'Asked for a link to finish later'); return { ok: true, emailed: true };
       case 'intake/save': {
         if (S.member.role === 'viewer') fail('Viewers cannot change answers.');
         var a0 = S.intake.answers, changed = [];
@@ -226,7 +238,7 @@
         var flagged = [];
         Q.forms.forEach(function (f) { var sg = S.signed[f.key]; if (sg && !sg.needs_resign && f.depends.some(function (i) { return changed.indexOf(i) >= 0; })) { sg.needs_resign = true; flagged.push(f.title); } });
         log(who, 'client', 'Updated ' + changed.length + ' answer' + (changed.length > 1 ? 's' : ''), flagged.length ? 'to sign again: ' + flagged.join(', ') : '');
-        save(); return { ok: true, changed: changed.length, flagged: flagged };
+        save(); return { ok: true, changed: changed.length, flagged: flagged, emailed: 'resume' };
       }
       case 'forms/sign': {
         var f = formRows().filter(function (x) { return x.key === body.key; })[0]; if (!f) fail('Which form?');
@@ -287,7 +299,7 @@
     who: function () { return S.desk.who; },
     data: function () {
       var a = activeAuth();
-      return JSON.parse(JSON.stringify({ client: S.client, vetting: S.vetting, auth: a, documents: S.documents, doc_types: DOC_TYPES, categories: CATEGORIES, releases: S.releases, audit: S.audit.slice(0, 60),
+      return JSON.parse(JSON.stringify({ client: S.client, vetting: S.vetting, auth: a, documents: S.documents, doc_types: DOC_TYPES, categories: CATEGORIES, releases: S.releases, audit: S.audit.slice(0, 60), updates: (S.updates || []).slice().reverse(),
         forms: formRows(), intake_revision: S.intake.revision, screenings: S.screenings, screening_spec: window.HUB_SCREENING || null,
         matrix: S.oems.map(function (o) {
           var pkg = a ? packageFor(o.id) : { categories: o.required_categories, documents: [] };
@@ -341,7 +353,14 @@
       if (!r || r.status !== 'approved') fail('Only an approved package can be sent.');
       var b = blockers(r.oem_id, r.categories); if (b.length) fail('Release locked: ' + b.join(' '));
       r.status = 'released'; r.released_by = DESKERS[S.desk.who]; r.released_at = new Date().toISOString(); r.recipient = oemById(r.oem_id).release_contact; r.channel = 'secure_link';
-      log(DESKERS[S.desk.who], 'desk', 'Released package to ' + r.oem_name + ' (demo: nothing was sent)', r.ref); save();
+      log(DESKERS[S.desk.who], 'desk', 'Released package to ' + r.oem_name + ' (demo: nothing was sent)', r.ref);
+      var o = oemById(r.oem_id); (S.updates = S.updates || []).push({ at: r.released_at, kind: 'in_review', oem: o && o.kind === 'oem' ? o.name : 'our supply partner', message: null, actor: DESKERS[S.desk.who] }); save();
+    },
+    notify: function (kind, message) {
+      if (['in_review', 'info_needed', 'approved', 'reminder', 'update'].indexOf(kind) < 0) fail('Choose the kind of update.');
+      if ((kind === 'info_needed' || kind === 'update') && (message || '').trim().length < 10) fail('Write the message for the client (at least 10 characters).');
+      (S.updates = S.updates || []).push({ at: new Date().toISOString(), kind: kind, oem: null, message: (message || '').trim() || null, actor: DESKERS[S.desk.who] });
+      log(DESKERS[S.desk.who], 'desk', 'Sent the client an update (demo: nothing was sent)', kind); save();
     },
     withdraw: function (relId, reason) {
       var r = S.releases.filter(function (y) { return y.id === relId; })[0];
