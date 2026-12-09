@@ -1,0 +1,185 @@
+/* Compliance Hub · desk console (OEM releases). Reviewers sign in on review.html; this page reuses that session.
+   Every write goes through RLS and the database guards, so the page cannot release what the rules forbid.
+   ?demo=1 runs against hub-demo.js with sample data. */
+(function () {
+  'use strict';
+  var SB_URL = 'https://stpkhpxhqzgruorrupaw.supabase.co';
+  var SB_KEY = (window.HUB_SB_KEY || '');
+  var DEMO = /[?&]demo=1\b/.test(location.search) || window.HUB_FORCE_DEMO === true;
+  var root = document.getElementById('desk-root');
+  var st = { data: null, clients: [], clientId: null, view: 'matrix', withdrawing: null, rejecting: null };
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function fmtDate(s) { if (!s) return ''; var x = new Date(s.length === 10 ? s + 'T12:00:00' : s); return x.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }); }
+  function fmtTime(s) { var x = new Date(s); return x.toLocaleDateString(undefined, { month: 'short', day: 'numeric' }) + ' · ' + x.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); }
+  function toast(m, bad) { var t = document.createElement('div'); t.className = 'toast' + (bad ? ' err' : ''); t.textContent = m; document.body.appendChild(t); setTimeout(function () { t.remove(); }, 4200); }
+  function catLabel(k) { var c = (st.data.categories || []).filter(function (x) { return x.key === k; })[0]; return c ? c.label : k; }
+  function docLabel(k) { var t = (st.data.doc_types || []).filter(function (x) { return x.key === k; })[0]; return t ? t.label : k; }
+
+  // ---------- live adapter (Supabase, reviewer JWT, RLS) ----------
+  var live = (function () {
+    var sb = null, me = null;
+    function q(p) { return p.then(function (r) { if (r.error) throw new Error(r.error.message); return r.data; }); }
+    function init() {
+      if (!window.supabase || !SB_KEY) return Promise.reject(new Error('Desk is not configured.'));
+      sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { storageKey: 'cnssp-vetting-auth', persistSession: true } });
+      return sb.auth.getSession().then(function (r) {
+        var s = r.data && r.data.session; if (!s) throw new Error('signin');
+        return q(sb.from('vetting_reviewers').select('email,role').eq('email', s.user.email.toLowerCase()).maybeSingle()).then(function (rev) { if (!rev) throw new Error('Not a compliance desk member.'); me = rev; });
+      });
+    }
+    function clients() { return q(sb.from('hub_clients').select('id,ref,legal_name,display_name,status,brand').order('legal_name')); }
+    function data(clientId) {
+      return Promise.all([
+        q(sb.from('hub_clients').select('*').eq('id', clientId).single()),
+        q(sb.from('hub_oems').select('*').eq('active', true).order('name')),
+        q(sb.from('hub_oem_prefs').select('oem_id,choice').eq('client_id', clientId)),
+        q(sb.from('hub_authorizations').select('*').eq('client_id', clientId).eq('status', 'active').order('signed_at', { ascending: false }).limit(1)),
+        q(sb.from('hub_documents').select('*').eq('client_id', clientId).order('uploaded_at', { ascending: false })),
+        q(sb.from('hub_releases').select('*').eq('client_id', clientId).order('prepared_at', { ascending: false })),
+        q(sb.from('hub_audit').select('at,actor,actor_kind,action,target').eq('client_id', clientId).order('id', { ascending: false }).limit(60)),
+        q(sb.from('hub_doc_types').select('*').order('sort')),
+        q(sb.from('hub_oem_inventory').select('oem_id,product_family,units,as_of,valid_until').gte('as_of', new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10)).order('as_of', { ascending: false }))
+      ]).then(function (r) {
+        var c = r[0], oems = r[1], prefs = {}, auth = r[3][0] || null, docs = r[4], inv = {};
+        r[2].forEach(function (p) { prefs[p.oem_id] = p.choice; });
+        r[8].forEach(function (i) { if (!inv[i.oem_id]) inv[i.oem_id] = { family: i.product_family, units: i.units, as_of: i.as_of }; });
+        return (c.vetting_id ? q(sb.from('vetting_submissions').select('ref,status,approval_expires').eq('id', c.vetting_id).single()) : Promise.resolve({ status: 'none' })).then(function (vet) {
+          var D = { client: c, vetting: vet, auth: auth, documents: docs, doc_types: r[7], categories: window.HUB_CATEGORIES || [], audit: r[6].map(function (e) { return { at: e.at, actor: e.actor, kind: e.actor_kind, action: e.action, target: e.target }; }),
+            releases: r[5].map(function (x) { var o = oems.filter(function (y) { return y.id === x.oem_id; })[0]; x.oem_name = o ? o.name : 'OEM'; return x; }) };
+          return Promise.all(oems.map(function (o) {
+            var pkg = pkgFor(o, auth, docs, r[7]);
+            return (auth ? q(sb.rpc('hub_release_blockers', { p_client: clientId, p_auth: auth.id, p_oem: o.id, p_categories: pkg.categories.length ? pkg.categories : o.required_categories, p_docs: pkg.documents })) : Promise.resolve(['No signed authorization from the client.']))
+              .then(function (b) { return { oem: o, choice: prefs[o.id] || null, authorized: !!auth && b.every(function (x) { return x.indexOf('not authorized release') < 0; }), stock: inv[o.id] || null, has_stock: !!(inv[o.id] && inv[o.id].units > 0), blockers: b || [], pkg: pkg }; });
+          })).then(function (m) { D.matrix = m; return D; });
+        });
+      });
+    }
+    function pkgFor(o, auth, docs, types) {
+      var cats = (o.required_categories || []).filter(function (c) { return !auth || auth.data_categories.indexOf(c) >= 0; });
+      function ok(x) { return x.status === 'verified' && (!x.expires_on || x.expires_on >= new Date().toISOString().slice(0, 10)); }
+      var chosen = [];
+      (o.required_docs || []).forEach(function (k) { var x = docs.filter(function (y) { return y.doc_key === k && ok(y); })[0]; if (x) chosen.push(x); });
+      docs.forEach(function (x) { var t = types.filter(function (y) { return y.key === x.doc_key; })[0]; if (!t || !ok(x) || chosen.indexOf(x) >= 0) return; if (t.restricted && (o.required_docs || []).indexOf(x.doc_key) < 0) return; if (cats.indexOf(t.category) >= 0) chosen.push(x); });
+      return { categories: cats, documents: chosen.map(function (x) { return x.id; }) };
+    }
+    return {
+      init: init, clients: clients, data: data, who: function () { return me && me.role; }, email: function () { return me && me.email; },
+      verifyDoc: function (id, okay, note) { return q(sb.from('hub_documents').update({ status: okay ? 'verified' : 'rejected', review_note: okay ? null : note }).eq('id', id)); },
+      prepare: function (row, opp) { var a = st.data.auth; return q(sb.from('hub_releases').insert({ client_id: st.clientId, authorization_id: a.id, oem_id: row.oem.id, purpose: a.purpose, opportunity: opp || null, categories: row.pkg.categories, document_ids: row.pkg.documents, manifest: { built_from: 'desk' }, package_sha256: a.package_sha256 })); },
+      approve: function (id) { return q(sb.from('hub_releases').update({ status: 'approved' }).eq('id', id)); },
+      withdraw: function (id, reason) { return q(sb.from('hub_releases').update({ status: 'withdrawn', withdraw_reason: reason }).eq('id', id)); },
+      ack: function (id) { return q(sb.from('hub_releases').update({ status: 'acknowledged' }).eq('id', id)); },
+      send: function (id) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/release', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ release_id: id }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
+      verifyChain: function () { return q(sb.rpc('hub_audit_verify')); }
+    };
+  })();
+
+  // ---------- demo adapter ----------
+  var demo = {
+    init: function () { return Promise.resolve(); }, clients: function () { var d = window.HubDemo.desk.data(); return Promise.resolve([d.client]); },
+    data: function () { return Promise.resolve(window.HubDemo.desk.data()); }, who: function () { return window.HubDemo.desk.who(); }, email: function () { return window.HubDemo.desk.who() + '@thechiefnegotiators.example'; },
+    verifyDoc: function (id, ok, note) { return wrap(function () { window.HubDemo.desk.verifyDoc(id, ok, note); }); },
+    prepare: function (row, opp) { return wrap(function () { window.HubDemo.desk.prepare(row.oem.id, opp); }); },
+    approve: function (id) { return wrap(function () { window.HubDemo.desk.approve(id); }); },
+    withdraw: function (id, r) { return wrap(function () { window.HubDemo.desk.withdraw(id, r); }); },
+    ack: function (id) { return wrap(function () { window.HubDemo.desk.ack(id); }); },
+    send: function (id) { return wrap(function () { window.HubDemo.desk.send(id); }); },
+    verifyChain: function () { return Promise.resolve([]); }
+  };
+  function wrap(f) { return new Promise(function (res, rej) { try { f(); res(); } catch (e) { rej(e); } }); }
+  var D = DEMO ? demo : live;
+
+  // ---------- views ----------
+  function frame(inner) {
+    var role = D.who();
+    return (DEMO ? '<div class="sample-bar"><b>Sample data.</b> Fictional client, placeholder OEM requirements and made-up stock levels. Releases here send nothing.</div>' : '') +
+      '<header class="hub-top"><div class="wrap"><div class="hub-mast"><span class="lockup"><img class="cn" src="assets/brand/cn-white.png" alt="The Chief Negotiators"><span class="bar"></span><img class="ssp" src="assets/brand/ssp-white.png" alt="Strategic Supply Partners"></span>' +
+      '<span class="client-mark">Compliance desk' + (DEMO ? '<span class="view-switch" style="margin-left:10px">' + ['analyst', 'approver', 'admin'].map(function (r) { return '<button data-as="' + r + '" aria-pressed="' + (role === r) + '">' + r[0].toUpperCase() + r.slice(1) + '</button>'; }).join('') + '</span>' : '<br><b>' + esc(D.email() || '') + ' · ' + esc(role || '') + '</b>') + '</span></div>' +
+      '<div class="hub-hero"><div class="eyebrow">OEM releases</div><h1>Release only what the client signed for.</h1><p>Each package is checked against the client\'s signed authorization, OEM choices, verified documents and vetting at the moment it is prepared, approved and sent. A second person approves every release.</p>' +
+      (st.clients.length > 1 ? '<div class="field" style="max-width:360px;margin-top:14px"><select id="pick">' + st.clients.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === st.clientId ? ' selected' : '') + '>' + esc(c.legal_name) + ' · ' + esc(c.ref) + '</option>'; }).join('') + '</select></div>' : '') +
+      '<nav class="hub-tabs">' + [['matrix', 'Who can receive'], ['releases', 'Release log'], ['docs', 'Document review'], ['audit', 'Audit']].map(function (t) { return '<button data-v="' + t[0] + '" aria-selected="' + (st.view === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</nav></div></div></header>' +
+      '<main class="hub-main"><div class="wrap">' + inner + '</div></main>';
+  }
+  function head() {
+    var d = st.data, a = d.auth;
+    return '<div class="grid g3" style="margin-bottom:18px"><div class="card"><div class="kicker">Client</div><h3>' + esc(d.client.legal_name) + '</h3><div class="small muted">' + esc(d.client.ref) + ' · ' + esc(d.client.status) + '</div></div>' +
+      '<div class="card"><div class="kicker">Vetting</div><h3>' + esc(d.vetting.status || 'none') + '</h3><div class="small muted">' + (d.vetting.approval_expires ? 'Re-vet by ' + fmtDate(d.vetting.approval_expires) : '') + '</div></div>' +
+      '<div class="card"><div class="kicker">Signed authorization</div>' + (a ? '<h3>' + esc(a.ref) + ' · ' + (a.scope_mode === 'all_open' ? 'all open OEMs' : a.oem_ids.length + ' OEMs') + '</h3><div class="small muted">' + esc(a.signer_name) + ' · valid to ' + fmtDate(a.valid_until) + '<br>' + a.data_categories.map(catLabel).map(esc).join(', ') + '</div>' : '<h3 style="color:var(--err)">None</h3><div class="small muted">Nothing can be released until the client signs.</div>') + '</div></div>';
+  }
+  function matrix() {
+    var d = st.data;
+    var rows = d.matrix.slice().sort(function (x, y) { return (y.blockers.length === 0) - (x.blockers.length === 0) || (y.has_stock - x.has_stock); });
+    return head() + '<section class="card"><div class="spread"><div><div class="kicker">Who can receive this file now</div><h2>OEM release matrix</h2><p class="sub">Ready means the client authorized it, has not excluded it, and every document it needs is verified and in date. Stock is what our OEM contacts last told us' + (DEMO ? ' (sample figures)' : '') + '.</p></div></div>' +
+      '<table class="t matrix"><tr><th>OEM</th><th>Client choice</th><th>Stock</th><th>Status</th><th></th></tr>' + rows.map(function (r) {
+        var ready = r.blockers.length === 0, pending = d.releases.filter(function (x) { return x.oem_id === r.oem.id && (x.status === 'prepared' || x.status === 'approved'); })[0];
+        return '<tr><td><b>' + esc(r.oem.name) + '</b><div class="small muted">' + esc(r.oem.kind) + '</div></td>' +
+          '<td>' + (r.choice === 'open' ? '<span class="pill ok">Open</span>' : r.choice === 'excluded' ? '<span class="pill err">Excluded</span>' : '<span class="pill">Undecided</span>') + '</td>' +
+          '<td class="small">' + (r.stock ? (r.has_stock ? '<span class="yes">' + esc(r.stock.units) + ' · ' + esc(r.stock.family) + '</span>' : '<span class="no">None</span>') + '<div class="muted">as of ' + fmtDate(r.stock.as_of) + '</div>' : '<span class="no">No update</span>') + '</td>' +
+          '<td>' + (ready ? '<span class="pill ok">Ready to prepare</span><div class="small muted" style="margin-top:4px">' + r.pkg.categories.map(catLabel).map(esc).join(', ') + ' · ' + r.pkg.documents.length + ' docs</div>' : r.blockers.map(function (b) { return '<div class="lockreason">' + esc(b) + '</div>'; }).join('')) + '</td>' +
+          '<td>' + (pending ? '<span class="pill gold">' + esc(pending.status) + '</span>' : ready ? '<button class="btn sm" data-prep="' + esc(r.oem.id) + '">Prepare package</button>' : '') + '</td></tr>';
+      }).join('') + '</table></section>';
+  }
+  function releases() {
+    var d = st.data, me = D.email();
+    return head() + '<section class="card"><div class="kicker">Release log</div><h2>Packages</h2><p class="sub">Prepared by one person, approved by another (approver or admin), then sent. The rules are checked again at each step. A sent package cannot be recalled here.</p>' +
+      (d.releases.length ? '<table class="t"><tr><th>Ref</th><th>OEM</th><th>Contents</th><th>Trail</th><th>Status</th><th></th></tr>' + d.releases.map(function (r) {
+        var btn = '';
+        if (r.status === 'prepared') btn = '<button class="btn sm" data-ap="' + esc(r.id) + '"' + (r.prepared_by === me ? ' title="Needs a second person"' : '') + '>Approve</button> <button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
+        if (r.status === 'approved') btn = '<button class="btn sm gold" data-send="' + esc(r.id) + '">Send to OEM</button> <button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
+        if (r.status === 'released') btn = '<button class="btn sm ghost" data-ack="' + esc(r.id) + '">OEM confirmed receipt</button>';
+        var form = st.withdrawing === r.id ? '<div class="field" style="margin-top:8px"><input id="wdr" placeholder="Why is it being withdrawn?"><div class="row" style="margin-top:6px"><button class="btn sm danger" data-wdgo="' + esc(r.id) + '">Withdraw</button><button class="btn sm ghost" data-wdno="1">Cancel</button></div></div>' : '';
+        return '<tr><td class="mono small">' + esc(r.ref) + '</td><td><b>' + esc(r.oem_name) + '</b>' + (r.opportunity ? '<div class="small muted">' + esc(r.opportunity) + '</div>' : '') + '</td><td class="small">' + r.categories.map(catLabel).map(esc).join(', ') + '<br><span class="muted">' + r.document_ids.length + ' documents</span></td>' +
+          '<td class="small">Prepared ' + esc(r.prepared_by) + '<br>' + (r.approved_by ? 'Approved ' + esc(r.approved_by) + '<br>' : '') + (r.released_at ? 'Sent ' + fmtDate(r.released_at) + ' to ' + esc(r.recipient || '') : '') + (r.withdraw_reason ? '<span style="color:var(--err)">' + esc(r.withdraw_reason) + '</span>' : '') + '</td>' +
+          '<td><span class="pill ' + ({ released: 'ok', acknowledged: 'ok', withdrawn: 'err', approved: 'gold' }[r.status] || '') + '">' + esc(r.status) + '</span></td><td style="white-space:nowrap">' + btn + form + '</td></tr>';
+      }).join('') + '</table>' : '<p class="muted small">No packages yet. Prepare one from the release matrix.</p>') + '</section>';
+  }
+  function docs() {
+    var d = st.data;
+    return head() + '<section class="card"><div class="kicker">Document review</div><h2>Check each document before it can be released</h2><table class="t"><tr><th>Document</th><th>File</th><th>Uploaded</th><th>Status</th><th></th></tr>' +
+      d.documents.filter(function (x) { return x.status !== 'superseded'; }).map(function (x) {
+        var rej = st.rejecting === x.id ? '<div class="field" style="margin-top:8px"><input id="rjn" placeholder="What does the client need to fix?"><div class="row" style="margin-top:6px"><button class="btn sm danger" data-rjgo="' + esc(x.id) + '">Send back</button><button class="btn sm ghost" data-rjno="1">Cancel</button></div></div>' : '';
+        return '<tr><td><b>' + esc(docLabel(x.doc_key)) + '</b></td><td class="small">' + esc(x.file_name) + '<div class="hash">sha256 ' + esc(String(x.sha256).slice(0, 16)) + '…</div></td><td class="small">' + fmtDate(x.uploaded_at) + '<br><span class="muted">' + esc(x.uploaded_by) + '</span></td>' +
+          '<td><span class="pill ' + ({ verified: 'ok', rejected: 'err', received: 'gold' }[x.status] || '') + '">' + esc(x.status) + '</span>' + (x.expires_on ? '<div class="small muted">to ' + fmtDate(x.expires_on) + '</div>' : '') + '</td>' +
+          '<td style="white-space:nowrap">' + (x.status === 'received' ? '<button class="btn sm" data-vok="' + esc(x.id) + '">Verify</button> <button class="btn sm ghost" data-vrj="' + esc(x.id) + '">Send back</button>' : '') + rej + '</td></tr>';
+      }).join('') + '</table></section>';
+  }
+  function audit() {
+    return head() + '<section class="card"><div class="spread"><div><div class="kicker">Audit</div><h2>Tamper-evident log</h2><p class="sub">Each entry is chained to the one before it with a SHA-256 hash, so any edit or deletion shows up when the chain is checked.</p></div><button class="btn ghost" data-a="chain">Check the chain</button></div><ul class="tl">' +
+      st.data.audit.map(function (e) { return '<li><time>' + fmtTime(e.at) + '</time><span>' + esc(e.action) + (e.target ? ' <span class="muted">· ' + esc(e.target) + '</span>' : '') + '<br><span class="small muted">' + esc(e.actor) + ' · ' + esc(e.kind) + '</span></span></li>'; }).join('') + '</ul></section>';
+  }
+  function render() {
+    if (!st.data) return;
+    root.innerHTML = frame({ matrix: matrix, releases: releases, docs: docs, audit: audit }[st.view]());
+  }
+  function load() { return D.data(st.clientId).then(function (d) { st.data = d; render(); }); }
+  function run(p, ok) { return p.then(function () { if (ok) toast(ok); return load(); }).catch(function (e) { toast(e.message, true); }); }
+
+  root.addEventListener('click', function (e) {
+    var t = e.target.closest('button,[data-a]'); if (!t) return; var ds = t.dataset;
+    if (ds.v) { st.view = ds.v; render(); }
+    if (ds.as) { window.HubDemo.desk.as(ds.as); render(); toast('Now acting as the ' + ds.as); }
+    if (ds.prep) { var row = st.data.matrix.filter(function (r) { return r.oem.id === ds.prep; })[0]; run(D.prepare(row), 'Package prepared. A second person needs to approve it.').then(function () { st.view = 'releases'; render(); }); }
+    if (ds.ap) run(D.approve(ds.ap), 'Approved.');
+    if (ds.send) run(D.send(ds.send), DEMO ? 'Marked released (demo: nothing was sent).' : 'Sent to the OEM and logged.');
+    if (ds.ack) run(D.ack(ds.ack), 'Receipt recorded.');
+    if (ds.wd) { st.withdrawing = ds.wd; render(); }
+    if (ds.wdno) { st.withdrawing = null; render(); }
+    if (ds.wdgo) run(D.withdraw(ds.wdgo, (document.getElementById('wdr').value || '').trim()), 'Withdrawn.').then(function () { st.withdrawing = null; render(); });
+    if (ds.vok) run(D.verifyDoc(ds.vok, true), 'Verified.');
+    if (ds.vrj) { st.rejecting = ds.vrj; render(); }
+    if (ds.rjno) { st.rejecting = null; render(); }
+    if (ds.rjgo) run(D.verifyDoc(ds.rjgo, false, (document.getElementById('rjn').value || '').trim()), 'Sent back to the client.').then(function () { st.rejecting = null; render(); });
+    if (ds.a === 'chain') D.verifyChain().then(function (b) { toast(b && b.length ? 'Chain broken at entry ' + b[0].broken_at + '. Escalate to an admin.' : 'Chain intact: no entry has been changed or removed.', b && b.length); }).catch(function (x) { toast(x.message, true); });
+  });
+  root.addEventListener('change', function (e) { if (e.target.id === 'pick') { st.clientId = e.target.value; load(); } });
+
+  window.HubDesk = {
+    start: function () {
+      return D.init().then(D.clients).then(function (cs) { st.clients = cs; st.clientId = cs[0] && cs[0].id; return st.clientId ? load() : (root.innerHTML = frame('<div class="card">No client files yet.</div>')); })
+        .catch(function (e) { root.innerHTML = '<div class="signin"><h2>Compliance desk</h2><p class="muted">' + (e.message === 'signin' ? 'Sign in on the review desk first, then come back.' : esc(e.message)) + '</p><a class="btn" href="review.html">Go to the review desk</a></div>'; });
+    },
+    refresh: function () { return st.clientId ? load() : null; }
+  };
+  if (!window.HUB_DEFER_START) window.HubDesk.start();
+})();
