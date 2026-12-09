@@ -53,7 +53,7 @@
 
   // ---------- sign in ----------
   function signin() {
-    return '<div class="signin"><div class="kicker">Client sign-in</div><h2>Your Compliance Hub</h2><p class="muted small">Enter the email address we invited. We send a one-time code each time you sign in, so there is no password to keep. Every email we send you also has a one-click link back to your file.</p>' +
+    return '<div class="signin"><div class="kicker">Client sign-in</div><h2>Your Compliance Hub</h2><p class="muted small">Enter the email address we invited. We send a one-time code each time you sign in, so there is no password to keep. Every email we send you also has a one-click link back to your file.</p><p class="muted small">Buying GPUs and not invited yet? Email <a href="mailto:amanda@thechiefnegotiators.com">amanda@thechiefnegotiators.com</a> and we will open your file.</p>' +
       (!st.codeSent ? '<div class="field"><label for="em">Work email</label><input id="em" type="email" autocomplete="email" value="' + esc(st.email || (DEMO ? 'jordan@northwind.example' : '')) + '"></div><button class="btn" data-a="code">Email me a code</button>'
         : '<div class="field"><label for="cd">Six-digit code sent to ' + esc(st.email) + '</label><input id="cd" inputmode="numeric" maxlength="6" autocomplete="one-time-code"' + (DEMO ? ' placeholder="Demo code: 123456"' : '') + '></div><div class="row"><button class="btn" data-a="verify">Sign in</button><button class="btn ghost" data-a="back">Use another email</button></div>') +
       '</div>';
