@@ -42,13 +42,14 @@
         q(sb.from('hub_oem_inventory').select('oem_id,product_family,units,as_of,valid_until').gte('as_of', new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10)).order('as_of', { ascending: false })),
         q(sb.from('hub_form_instances').select('id,template_key,status,needs_resign,signer_name,signer_email,signed_at,po_ref,created_at,hub_form_templates(title,oem_slug,signer)').eq('client_id', clientId).neq('status', 'superseded').order('created_at', { ascending: false })),
         q(sb.from('hub_screenings').select('id,template_key,status,score,hard_stop,completed_by,completed_at,intake_revision').eq('client_id', clientId).neq('status', 'superseded')),
-        q(sb.from('hub_audit').select('at,actor,target,detail').eq('client_id', clientId).eq('action', 'client.update_sent').neq('target', 'resume').order('id', { ascending: false }).limit(40))
+        q(sb.from('hub_audit').select('at,actor,target,detail').eq('client_id', clientId).eq('action', 'client.update_sent').neq('target', 'resume').order('id', { ascending: false }).limit(40)),
+        q(sb.from('hub_release_approvers').select('step,email,name').order('step'))
       ]).then(function (r) {
         var c = r[0], oems = r[1], prefs = {}, auth = r[3][0] || null, docs = r[4], inv = {};
         r[2].forEach(function (p) { prefs[p.oem_id] = p.choice; });
         r[8].forEach(function (i) { if (!inv[i.oem_id]) inv[i.oem_id] = { family: i.product_family, units: i.units, as_of: i.as_of }; });
         return (c.vetting_id ? q(sb.from('vetting_submissions').select('ref,status,approval_expires').eq('id', c.vetting_id).single()) : Promise.resolve({ status: 'none' })).then(function (vet) {
-          var D = { live_forms: r[9], live_screenings: r[10], updates: r[11].map(function (u) { return { at: u.at, kind: u.target, oem: u.detail && u.detail.oem, message: u.detail && u.detail.message, actor: u.actor, sent: u.detail && u.detail.sent, recipients: u.detail && u.detail.recipients }; }), client: c, vetting: vet, auth: auth, documents: docs, doc_types: r[7], categories: window.HUB_CATEGORIES || [], audit: r[6].map(function (e) { return { at: e.at, actor: e.actor, kind: e.actor_kind, action: e.action, target: e.target }; }),
+          var D = { approvers: r[12], live_forms: r[9], live_screenings: r[10], updates: r[11].map(function (u) { return { at: u.at, kind: u.target, oem: u.detail && u.detail.oem, message: u.detail && u.detail.message, actor: u.actor, sent: u.detail && u.detail.sent, recipients: u.detail && u.detail.recipients }; }), client: c, vetting: vet, auth: auth, documents: docs, doc_types: r[7], categories: window.HUB_CATEGORIES || [], audit: r[6].map(function (e) { return { at: e.at, actor: e.actor, kind: e.actor_kind, action: e.action, target: e.target }; }),
             releases: r[5].map(function (x) { var o = oems.filter(function (y) { return y.id === x.oem_id; })[0]; x.oem_name = o ? o.name : 'OEM'; return x; }) };
           return Promise.all(oems.map(function (o) {
             var pkg = pkgFor(o, auth, docs, r[7]);
@@ -70,7 +71,7 @@
       init: init, clients: clients, data: data, who: function () { return me && me.role; }, email: function () { return me && me.email; },
       verifyDoc: function (id, okay, note) { return q(sb.from('hub_documents').update({ status: okay ? 'verified' : 'rejected', review_note: okay ? null : note }).eq('id', id)); },
       prepare: function (row, opp) { var a = st.data.auth; return q(sb.from('hub_releases').insert({ client_id: st.clientId, authorization_id: a.id, oem_id: row.oem.id, purpose: a.purpose, opportunity: opp || null, categories: row.pkg.categories, document_ids: row.pkg.documents, manifest: { built_from: 'desk' }, package_sha256: a.package_sha256 })); },
-      approve: function (id) { return q(sb.from('hub_releases').update({ status: 'approved' }).eq('id', id)); },
+      approve: function (id) { var x = st.data.releases.filter(function (y) { return y.id === id; })[0]; return q(sb.from('hub_releases').update({ status: x && x.status === 'first_approved' ? 'approved' : 'first_approved' }).eq('id', id)); },
       withdraw: function (id, reason) { return q(sb.from('hub_releases').update({ status: 'withdrawn', withdraw_reason: reason }).eq('id', id)); },
       ack: function (id) { return q(sb.from('hub_releases').update({ status: 'acknowledged' }).eq('id', id)); },
       notify: function (kind, message) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/notify', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, kind: kind, message: message }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
@@ -104,7 +105,7 @@
     return (DEMO ? '<div class="sample-bar"><b>Sample data.</b> Fictional client, placeholder OEM requirements and made-up stock levels. Releases here send nothing.</div>' : '') +
       '<header class="hub-top"><div class="wrap"><div class="hub-mast"><span class="lockup"><img class="cn" src="assets/brand/cn-white.png" alt="The Chief Negotiators"><span class="bar"></span><img class="ssp" src="assets/brand/ssp-white.png" alt="Strategic Supply Partners"></span>' +
       '<span class="client-mark">Compliance desk' + (DEMO ? '<span class="view-switch" style="margin-left:10px">' + ['analyst', 'approver', 'admin'].map(function (r) { return '<button data-as="' + r + '" aria-pressed="' + (role === r) + '">' + r[0].toUpperCase() + r.slice(1) + '</button>'; }).join('') + '</span>' : '<br><b>' + esc(D.email() || '') + ' · ' + esc(role || '') + '</b>') + '</span></div>' +
-      '<div class="hub-hero"><div class="eyebrow">OEM releases</div><h1>Release only what the client signed for.</h1><p>Each package is checked against the client\'s signed authorization, OEM choices, verified documents and vetting at the moment it is prepared, approved and sent. A second person approves every release.</p>' +
+      '<div class="hub-hero"><div class="eyebrow">OEM releases</div><h1>Release only what the client signed for.</h1><p>Each package is checked against the client\'s signed authorization, OEM choices, verified documents and vetting at the moment it is prepared, approved and sent. Two people approve every release before it is sent.</p>' +
       (st.clients.length > 1 ? '<div class="field" style="max-width:360px;margin-top:14px"><select id="pick">' + st.clients.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === st.clientId ? ' selected' : '') + '>' + esc(c.legal_name) + ' · ' + esc(c.ref) + '</option>'; }).join('') + '</select></div>' : '') +
       '<nav class="hub-tabs">' + [['matrix', 'Who can receive']].concat(!DEMO || window.HUB_QUESTIONS ? [['forms', 'Forms and screening']] : []).concat([['releases', 'Release log'], ['updates', 'Client updates'], ['docs', 'Document review'], ['audit', 'Audit']]).map(function (t) { return '<button data-v="' + t[0] + '" aria-selected="' + (st.view === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</nav></div></div></header>' +
       '<main class="hub-main"><div class="wrap">' + inner + '</div></main>';
@@ -120,26 +121,29 @@
     var rows = d.matrix.slice().sort(function (x, y) { return (y.blockers.length === 0) - (x.blockers.length === 0) || (y.has_stock - x.has_stock); });
     return head() + '<section class="card"><div class="spread"><div><div class="kicker">Who can receive this file now</div><h2>OEM release matrix</h2><p class="sub">Ready means the client authorized it, has not excluded it, and every document it needs is verified and in date. Stock is what our OEM contacts last told us' + (DEMO ? ' (sample figures)' : '') + '.</p></div></div>' +
       '<table class="t matrix"><tr><th>OEM</th><th>Client choice</th><th>Stock</th><th>Status</th><th></th></tr>' + rows.map(function (r) {
-        var ready = r.blockers.length === 0, pending = d.releases.filter(function (x) { return x.oem_id === r.oem.id && (x.status === 'prepared' || x.status === 'approved'); })[0];
+        var ready = r.blockers.length === 0, pending = d.releases.filter(function (x) { return x.oem_id === r.oem.id && (x.status === 'prepared' || x.status === 'first_approved' || x.status === 'approved'); })[0];
         return '<tr><td><b>' + esc(r.oem.name) + '</b><div class="small muted">' + esc(r.oem.kind) + '</div></td>' +
           '<td>' + (r.choice === 'open' ? '<span class="pill ok">Open</span>' : r.choice === 'excluded' ? '<span class="pill err">Excluded</span>' : '<span class="pill">Undecided</span>') + '</td>' +
           '<td class="small">' + (r.stock ? (r.has_stock ? '<span class="yes">' + esc(r.stock.units) + ' · ' + esc(r.stock.family) + '</span>' : '<span class="no">None</span>') + '<div class="muted">as of ' + fmtDate(r.stock.as_of) + '</div>' : '<span class="no">No update</span>') + '</td>' +
           '<td>' + (ready ? '<span class="pill ok">Ready to prepare</span><div class="small muted" style="margin-top:4px">' + r.pkg.categories.map(catLabel).map(esc).join(', ') + ' · ' + r.pkg.documents.length + ' docs</div>' : r.blockers.map(function (b) { return '<div class="lockreason">' + esc(b) + '</div>'; }).join('')) + '</td>' +
-          '<td>' + (pending ? '<span class="pill gold">' + esc(pending.status) + '</span>' : ready ? '<button class="btn sm" data-prep="' + esc(r.oem.id) + '">Prepare package</button>' : '') + '</td></tr>';
+          '<td>' + (pending ? '<span class="pill gold">' + esc(statusLabel(pending.status)) + '</span>' : ready ? '<button class="btn sm" data-prep="' + esc(r.oem.id) + '">Prepare package</button>' : '') + '</td></tr>';
       }).join('') + '</table></section>';
   }
+  function statusLabel(s) { return { first_approved: 'approval 1 of 2', approved: 'approved, ready to send' }[s] || s; }
   function releases() {
-    var d = st.data, me = D.email();
-    return head() + '<section class="card"><div class="kicker">Release log</div><h2>Packages</h2><p class="sub">Prepared by one person, approved by another (approver or admin), then sent. The rules are checked again at each step. A sent package cannot be recalled here.</p>' +
+    var d = st.data, me = (D.email() || '').toLowerCase(), ap = d.approvers || [], s1 = ap.filter(function (a) { return a.step === 1; })[0], s2 = ap.filter(function (a) { return a.step === 2; })[0];
+    var n1 = s1 ? s1.name : 'the first approver', n2 = s2 ? s2.name : 'the final approver';
+    return head() + '<section class="card"><div class="kicker">Release log</div><h2>Packages</h2><p class="sub">Every package needs two approvals before it is sent: ' + esc(n1) + ' first, then ' + esc(n2) + '. The rules are checked again at each step, and each approver gets an email when it is their turn. A sent package cannot be recalled here.</p>' +
       (d.releases.length ? '<table class="t"><tr><th>Ref</th><th>OEM</th><th>Contents</th><th>Trail</th><th>Status</th><th></th></tr>' + d.releases.map(function (r) {
         var btn = '';
-        if (r.status === 'prepared') btn = '<button class="btn sm" data-ap="' + esc(r.id) + '"' + (r.prepared_by === me ? ' title="Needs a second person"' : '') + '>Approve</button> <button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
+        if (r.status === 'prepared') btn = (DEMO || !s1 || s1.email === me ? '<button class="btn sm" data-ap="' + esc(r.id) + '">Approve (step 1 of 2)</button> ' : '<span class="small muted">Waiting for ' + esc(n1) + '</span> ') + '<button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
+        if (r.status === 'first_approved') btn = (DEMO || !s2 || s2.email === me ? '<button class="btn sm" data-ap="' + esc(r.id) + '">Final approval</button> ' : '<span class="small muted">Waiting for ' + esc(n2) + '</span> ') + '<button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
         if (r.status === 'approved') btn = '<button class="btn sm gold" data-send="' + esc(r.id) + '">Send to OEM</button> <button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
         if (r.status === 'released') btn = '<button class="btn sm ghost" data-ack="' + esc(r.id) + '">OEM confirmed receipt</button>';
         var form = st.withdrawing === r.id ? '<div class="field" style="margin-top:8px"><input id="wdr" placeholder="Why is it being withdrawn?"><div class="row" style="margin-top:6px"><button class="btn sm danger" data-wdgo="' + esc(r.id) + '">Withdraw</button><button class="btn sm ghost" data-wdno="1">Cancel</button></div></div>' : '';
         return '<tr><td class="mono small">' + esc(r.ref) + '</td><td><b>' + esc(r.oem_name) + '</b>' + (r.opportunity ? '<div class="small muted">' + esc(r.opportunity) + '</div>' : '') + '</td><td class="small">' + r.categories.map(catLabel).map(esc).join(', ') + '<br><span class="muted">' + r.document_ids.length + ' documents</span></td>' +
-          '<td class="small">Prepared ' + esc(r.prepared_by) + '<br>' + (r.approved_by ? 'Approved ' + esc(r.approved_by) + '<br>' : '') + (r.released_at ? 'Sent ' + fmtDate(r.released_at) + ' to ' + esc(r.recipient || '') : '') + (r.withdraw_reason ? '<span style="color:var(--err)">' + esc(r.withdraw_reason) + '</span>' : '') + '</td>' +
-          '<td><span class="pill ' + ({ released: 'ok', acknowledged: 'ok', withdrawn: 'err', approved: 'gold' }[r.status] || '') + '">' + esc(r.status) + '</span></td><td style="white-space:nowrap">' + btn + form + '</td></tr>';
+          '<td class="small">Prepared ' + esc(r.prepared_by) + '<br>' + (r.first_approved_by ? 'First approval ' + esc(r.first_approved_by) + '<br>' : '') + (r.approved_by ? 'Final approval ' + esc(r.approved_by) + '<br>' : '') + (r.released_at ? 'Sent ' + fmtDate(r.released_at) + ' to ' + esc(r.recipient || '') : '') + (r.withdraw_reason ? '<span style="color:var(--err)">' + esc(r.withdraw_reason) + '</span>' : '') + '</td>' +
+          '<td><span class="pill ' + ({ released: 'ok', acknowledged: 'ok', withdrawn: 'err', approved: 'gold', first_approved: 'gold' }[r.status] || '') + '">' + esc(statusLabel(r.status)) + '</span></td><td style="white-space:nowrap">' + btn + form + '</td></tr>';
       }).join('') + '</table>' : '<p class="muted small">No packages yet. Prepare one from the release matrix.</p>') + '</section>';
   }
   function docs() {
@@ -218,8 +222,8 @@
     var t = e.target.closest('button,[data-a]'); if (!t) return; var ds = t.dataset;
     if (ds.v) { st.view = ds.v; render(); }
     if (ds.as) { window.HubDemo.desk.as(ds.as); render(); toast('Now acting as the ' + ds.as); }
-    if (ds.prep) { var row = st.data.matrix.filter(function (r) { return r.oem.id === ds.prep; })[0]; run(D.prepare(row), 'Package prepared. A second person needs to approve it.').then(function () { st.view = 'releases'; render(); }); }
-    if (ds.ap) run(D.approve(ds.ap), 'Approved.');
+    if (ds.prep) { var row = st.data.matrix.filter(function (r) { return r.oem.id === ds.prep; })[0]; run(D.prepare(row), 'Package prepared. It now needs two approvals.').then(function () { st.view = 'releases'; render(); }); }
+    if (ds.ap) { var was = (st.data.releases.filter(function (y) { return y.id === ds.ap; })[0] || {}).status; run(D.approve(ds.ap), was === 'first_approved' ? 'Final approval recorded. It is ready to send.' : 'First approval recorded. The final approver has been emailed.'); }
     if (ds.site) run(D.siteSigned(ds.site), 'Recorded as signed by the site (demo). It is now in Document review.');
     if (ds.scrsave) run(D.screen(ds.scrsave, st.scr[ds.scrsave] || {}, false), 'Draft saved.');
     if (ds.scrdone) run(D.screen(ds.scrdone, st.scr[ds.scrdone] || {}, true), 'Screening completed.');

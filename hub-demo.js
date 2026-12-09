@@ -257,7 +257,7 @@
         if (body.choice === 'clear') { delete S.prefs[o.id]; log(who, 'client', 'Cleared choice for ' + o.name); }
         else {
           S.prefs[o.id] = body.choice; log(who, 'client', (body.choice === 'open' ? 'Marked open: ' : 'Excluded: ') + o.name);
-          if (body.choice === 'excluded') S.releases.forEach(function (r) { if (r.oem_id === o.id && (r.status === 'prepared' || r.status === 'approved')) { r.status = 'withdrawn'; r.withdraw_reason = 'Client excluded this OEM'; } });
+          if (body.choice === 'excluded') S.releases.forEach(function (r) { if (r.oem_id === o.id && (r.status === 'prepared' || r.status === 'first_approved' || r.status === 'approved')) { r.status = 'withdrawn'; r.withdraw_reason = 'Client excluded this OEM'; } });
         }
         break;
       case 'docs/upload': {
@@ -284,7 +284,7 @@
         var a = activeAuth(); if (!a || a.id !== body.id) fail('That authorization is not active.');
         if ((body.reason || '').trim().length < 10) fail('Tell us briefly why (at least 10 characters).');
         a.status = 'revoked'; a.revoked_at = new Date().toISOString(); a.revoke_reason = body.reason;
-        S.releases.forEach(function (r) { if (r.authorization_id === a.id && (r.status === 'prepared' || r.status === 'approved')) { r.status = 'withdrawn'; r.withdraw_reason = 'Authorization withdrawn'; } });
+        S.releases.forEach(function (r) { if (r.authorization_id === a.id && (r.status === 'prepared' || r.status === 'first_approved' || r.status === 'approved')) { r.status = 'withdrawn'; r.withdraw_reason = 'Authorization withdrawn'; } });
         log(who, 'client', 'Withdrew release authorization', a.ref); break;
       }
       case 'auth/signout': break;
@@ -341,12 +341,13 @@
     },
     approve: function (relId) {
       var r = S.releases.filter(function (y) { return y.id === relId; })[0];
-      if (!r || r.status !== 'prepared') fail('Only a prepared package can be approved.');
+      if (!r || (r.status !== 'prepared' && r.status !== 'first_approved')) fail('Only a package waiting for approval can be approved.');
       if (['approver', 'admin'].indexOf(S.desk.who) < 0) fail('Only an approver can approve a release.');
-      if (DESKERS[S.desk.who] === r.prepared_by) fail('A release needs a second person: the approver cannot be the one who prepared it.');
+      if (r.status === 'first_approved' && DESKERS[S.desk.who] === r.first_approved_by) fail('The two approvals must come from two different people.');
       var b = blockers(r.oem_id, r.categories); if (b.length) fail('Release locked: ' + b.join(' '));
-      r.status = 'approved'; r.approved_by = DESKERS[S.desk.who]; r.approved_at = new Date().toISOString();
-      log(DESKERS[S.desk.who], 'desk', 'Approved package for ' + r.oem_name, r.ref); save();
+      if (r.status === 'prepared') { r.status = 'first_approved'; r.first_approved_by = DESKERS[S.desk.who]; r.first_approved_at = new Date().toISOString(); log(DESKERS[S.desk.who], 'desk', 'First approval for ' + r.oem_name, r.ref); }
+      else { r.status = 'approved'; r.approved_by = DESKERS[S.desk.who]; r.approved_at = new Date().toISOString(); log(DESKERS[S.desk.who], 'desk', 'Final approval for ' + r.oem_name, r.ref); }
+      save();
     },
     send: function (relId) {
       var r = S.releases.filter(function (y) { return y.id === relId; })[0];
@@ -364,7 +365,7 @@
     },
     withdraw: function (relId, reason) {
       var r = S.releases.filter(function (y) { return y.id === relId; })[0];
-      if (!r || ['prepared', 'approved'].indexOf(r.status) < 0) fail(r && r.status === 'released' ? 'A released package cannot be recalled here. Ask the OEM in writing.' : 'Nothing to withdraw.');
+      if (!r || ['prepared', 'first_approved', 'approved'].indexOf(r.status) < 0) fail(r && r.status === 'released' ? 'A released package cannot be recalled here. Ask the OEM in writing.' : 'Nothing to withdraw.');
       if ((reason || '').trim().length < 10) fail('Record why the package was withdrawn (at least 10 characters).');
       r.status = 'withdrawn'; r.withdraw_reason = reason; log(DESKERS[S.desk.who], 'desk', 'Withdrew package for ' + r.oem_name, r.ref); save();
     },
