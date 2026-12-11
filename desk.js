@@ -43,13 +43,17 @@
         q(sb.from('hub_form_instances').select('id,template_key,status,needs_resign,signer_name,signer_email,signed_at,po_ref,created_at,hub_form_templates(title,oem_slug,signer)').eq('client_id', clientId).neq('status', 'superseded').order('created_at', { ascending: false })),
         q(sb.from('hub_screenings').select('id,template_key,status,score,hard_stop,completed_by,completed_at,intake_revision').eq('client_id', clientId).neq('status', 'superseded')),
         q(sb.from('hub_audit').select('at,actor,target,detail').eq('client_id', clientId).eq('action', 'client.update_sent').neq('target', 'resume').order('id', { ascending: false }).limit(40)),
-        q(sb.from('hub_release_approvers').select('step,email,name').order('step'))
+        q(sb.from('hub_release_approvers').select('step,email,name').order('step')),
+        q(sb.from('reps').select('id,name,email').eq('off_board', false).order('name')).catch(function () { return []; })
       ]).then(function (r) {
         var c = r[0], oems = r[1], prefs = {}, auth = r[3][0] || null, docs = r[4], inv = {};
         r[2].forEach(function (p) { prefs[p.oem_id] = p.choice; });
         r[8].forEach(function (i) { if (!inv[i.oem_id]) inv[i.oem_id] = { family: i.product_family, units: i.units, as_of: i.as_of }; });
-        return (c.vetting_id ? q(sb.from('vetting_submissions').select('ref,status,approval_expires').eq('id', c.vetting_id).single()) : Promise.resolve({ status: 'none' })).then(function (vet) {
-          var D = { approvers: r[12], live_forms: r[9], live_screenings: r[10], updates: r[11].map(function (u) { return { at: u.at, kind: u.target, oem: u.detail && u.detail.oem, message: u.detail && u.detail.message, actor: u.actor, sent: u.detail && u.detail.sent, recipients: u.detail && u.detail.recipients }; }), client: c, vetting: vet, auth: auth, documents: docs, doc_types: r[7], categories: window.HUB_CATEGORIES || [], audit: r[6].map(function (e) { return { at: e.at, actor: e.actor, kind: e.actor_kind, action: e.action, target: e.target }; }),
+        var reps = r[13].filter(function (x) { return /@(thechiefnegotiators\.com|strategicsupplypartners\.com\.au)$/i.test(x.email || ''); });
+        return Promise.all([c.vetting_id ? q(sb.from('vetting_submissions').select('ref,status,approval_expires').eq('id', c.vetting_id).single()) : Promise.resolve({ status: 'none' }),
+          c.account_id ? q(sb.from('accounts').select('owner_id').eq('id', c.account_id).maybeSingle()).catch(function () { return null; }) : Promise.resolve(null)]).then(function (vv) {
+          var vet = vv[0], own = vv[1] && reps.filter(function (x) { return x.id === vv[1].owner_id; })[0];
+          var D = { reps: reps, crm_rep: own || null, approvers: r[12], live_forms: r[9], live_screenings: r[10], updates: r[11].map(function (u) { return { at: u.at, kind: u.target, oem: u.detail && u.detail.oem, message: u.detail && u.detail.message, actor: u.actor, sent: u.detail && u.detail.sent, recipients: u.detail && u.detail.recipients }; }), client: c, vetting: vet, auth: auth, documents: docs, doc_types: r[7], categories: window.HUB_CATEGORIES || [], audit: r[6].map(function (e) { return { at: e.at, actor: e.actor, kind: e.actor_kind, action: e.action, target: e.target }; }),
             releases: r[5].map(function (x) { var o = oems.filter(function (y) { return y.id === x.oem_id; })[0]; x.oem_name = o ? o.name : 'OEM'; return x; }) };
           return Promise.all(oems.map(function (o) {
             var pkg = pkgFor(o, auth, docs, r[7]);
@@ -76,7 +80,8 @@
       ack: function (id) { return q(sb.from('hub_releases').update({ status: 'acknowledged' }).eq('id', id)); },
       notify: function (kind, message) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/notify', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, kind: kind, message: message }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
       send: function (id) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/release', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ release_id: id }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
-      verifyChain: function () { return q(sb.rpc('hub_audit_verify')); }
+      verifyChain: function () { return q(sb.rpc('hub_audit_verify')); },
+      setRep: function (email) { return q(sb.from('hub_clients').update({ owner_rep: email || null }).eq('id', st.clientId)); }
     };
   })();
 
@@ -92,6 +97,7 @@
     send: function (id) { return wrap(function () { window.HubDemo.desk.send(id); }); },
     notify: function (k, m) { return wrap(function () { window.HubDemo.desk.notify(k, m); }); },
     verifyChain: function () { return Promise.resolve([]); },
+    setRep: function () { return Promise.resolve(); },
     siteSigned: function (k) { return wrap(function () { window.HubDemo.desk.siteSigned(k); }); },
     screen: function (k, a, done) { return wrap(function () { window.HubDemo.desk.screen(k, a, done); }); },
     rescreen: function (k) { return wrap(function () { window.HubDemo.desk.rescreen(k); }); }
@@ -112,9 +118,17 @@
   }
   function head() {
     var d = st.data, a = d.auth;
-    return '<div class="grid g3" style="margin-bottom:18px"><div class="card"><div class="kicker">Client</div><h3>' + esc(d.client.legal_name) + '</h3><div class="small muted">' + esc(d.client.ref) + ' · ' + esc(d.client.status) + '</div></div>' +
+    return '<div class="grid g3" style="margin-bottom:18px"><div class="card"><div class="kicker">Client</div><h3>' + esc(d.client.legal_name) + '</h3><div class="small muted">' + esc(d.client.ref) + ' · ' + esc(d.client.status) + '</div>' + repLine(d) + '</div>' +
       '<div class="card"><div class="kicker">Vetting</div><h3>' + esc(d.vetting.status || 'none') + '</h3><div class="small muted">' + (d.vetting.approval_expires ? 'Re-vet by ' + fmtDate(d.vetting.approval_expires) : '') + '</div></div>' +
       '<div class="card"><div class="kicker">Signed authorization</div>' + (a ? '<h3>' + esc(a.ref) + ' · ' + (a.scope_mode === 'all_open' ? 'all open OEMs' : a.oem_ids.length + ' OEMs') + '</h3><div class="small muted">' + esc(a.signer_name) + ' · valid to ' + fmtDate(a.valid_until) + '<br>' + a.data_categories.map(catLabel).map(esc).join(', ') + '</div>' : '<h3 style="color:var(--err)">None</h3><div class="small muted">Nothing can be released until the client signs.</div>') + '</div></div>';
+  }
+  // Account rep: gets the unfinished-file alerts with Luisa and Amanda. The file's own pick, else the CRM account owner.
+  function repLine(d) {
+    if (!d.reps || !d.reps.length) return '';
+    var cur = (d.client.owner_rep || '').toLowerCase(), crm = d.crm_rep;
+    var opts = '<option value="">' + (crm ? 'CRM account owner: ' + esc(crm.name) : 'No account rep') + '</option>' + d.reps.map(function (x) {
+      var e = (x.email || '').toLowerCase(); return '<option value="' + esc(e) + '"' + (e === cur ? ' selected' : '') + '>' + esc(x.name + ' (' + e + ')') + '</option>'; }).join('');
+    return '<label class="small muted" style="display:block;margin-top:8px">Account rep, gets unfinished-file alerts<select id="reppick" style="display:block;width:100%;margin-top:4px">' + opts + '</select></label>';
   }
   function matrix() {
     var d = st.data;
@@ -242,6 +256,7 @@
   });
   root.addEventListener('change', function (e) {
     if (e.target.id === 'pick') { st.clientId = e.target.value; st.scr = {}; load(); }
+    if (e.target.id === 'reppick') run(D.setRep(e.target.value), e.target.value ? 'Account rep saved. They now get the unfinished-file alerts.' : 'Account rep set to the CRM account owner.');
     if (e.target.dataset.scr) { (st.scr[e.target.dataset.scr] = st.scr[e.target.dataset.scr] || {})[e.target.dataset.fld] = e.target.value; render(); }
   });
 
