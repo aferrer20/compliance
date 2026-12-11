@@ -285,7 +285,7 @@
     var sec = Qn.sections.filter(function (s) { return s.key === st.qsec; })[0];
     var qs = need.filter(function (q) { return q.section === st.qsec && applies(q, a); });
     return '<section class="card"><div class="spread"><div><div class="kicker">One questionnaire for every OEM</div><h2>Answer once. We fill in each OEM\'s own form.</h2>' +
-      '<p class="sub">These are the questions Dell, Lenovo, Supermicro, Aivres and Giga Computing ask on their own forms, plus the due diligence our supply partners ask for, merged so you answer each one once. We only show what the OEMs you are open to need. Change an answer later and any form that used it comes back to you to sign again.</p></div>' +
+      '<p class="sub">These are the questions Dell, Lenovo, Supermicro, Aivres, Giga Computing and PNY ask on their own forms, plus the due diligence our supply partners ask for, merged so you answer each one once. We only show what the OEMs you are open to need. Change an answer later and any form that used it comes back to you to sign again.</p></div>' +
       '<div class="qprog"><b>' + pct + '%</b><span>' + done + ' of ' + req.length + ' required answered</span><div class="bar"><i style="width:' + pct + '%"></i></div></div></div></section>' +
       '<div class="qwrap"><nav class="qnav">' + secs.map(function (s) {
         var sq = need.filter(function (q) { return q.section === s.key && q.required && applies(q, a); }), sd = sq.filter(function (q) { return has(a[q.id]); }).length;
@@ -330,6 +330,7 @@
         : f.status === 'waiting_site' ? 'The data center signs this form' + site + '. Download it, have them sign it, and upload the signed copy here.' + (up && up.stale ? ' An answer it used changed after the last signed copy, so it needs a new signature.' : '')
         : f.status === 'waiting_desk' ? 'We add the order details this form needs' + (f.waiting_on && f.waiting_on.length ? ' (' + esc(f.waiting_on.join(', ')) + ')' : '') + ' once your order is placed. Then it is ready for your signature.'
         : f.status === 'resign' ? (up && up.stale ? 'You changed an answer this form used after the signed copy was uploaded. Sign the new version here, or download, sign and upload it.' : 'You changed an answer this form used after it was signed. Check the new version and sign again.')
+        : f.countersign ? 'Every company named in this order signs this form, including the end user and the data center, and the purchaser of record completes and signs its own section. Sign your part here, or download it, collect the other signatures, and upload the signed copy.' + (f.per_po ? ' One for each purchase order.' : '')
         : f.stamp ? 'Needs your signature and company stamp. Sign it here, or download it, sign and stamp it, and upload the signed copy.' + (f.per_po ? ' Signed for each purchase order.' : '')
         : who + '.' + (f.per_po ? ' Signed for each purchase order.' : '');
       var t = typeOf(f), upOk = f.can_upload && t && canUpload() && !ex && f.status !== 'needs_answers' && f.status !== 'waiting_desk' && f.status !== 'signed';

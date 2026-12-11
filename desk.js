@@ -81,7 +81,8 @@
       notify: function (kind, message) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/notify', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, kind: kind, message: message }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
       send: function (id) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/release', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ release_id: id }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
       verifyChain: function () { return q(sb.rpc('hub_audit_verify')); },
-      setRep: function (email) { return q(sb.from('hub_clients').update({ owner_rep: email || null }).eq('id', st.clientId)); }
+      setRep: function (email) { return q(sb.from('hub_clients').update({ owner_rep: email || null }).eq('id', st.clientId)); },
+      order: function (answers) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/order', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, answers: answers || null }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); }
     };
   })();
 
@@ -98,6 +99,7 @@
     notify: function (k, m) { return wrap(function () { window.HubDemo.desk.notify(k, m); }); },
     verifyChain: function () { return Promise.resolve([]); },
     setRep: function () { return Promise.resolve(); },
+    order: function () { return Promise.resolve(null); },
     siteSigned: function (k) { return wrap(function () { window.HubDemo.desk.siteSigned(k); }); },
     screen: function (k, a, done) { return wrap(function () { window.HubDemo.desk.screen(k, a, done); }); },
     rescreen: function (k) { return wrap(function () { window.HubDemo.desk.rescreen(k); }); }
@@ -192,7 +194,7 @@
   function formsView() {
     var d = st.data;
     if (!DEMO) {
-      return head() + '<section class="card"><div class="kicker">OEM forms</div><h2>Prepared and signed forms</h2><table class="t"><tr><th>Form</th><th>Status</th><th>Signer</th></tr>' +
+      return head() + orderCard() + '<section class="card"><div class="kicker">OEM forms</div><h2>Prepared and signed forms</h2><table class="t"><tr><th>Form</th><th>Status</th><th>Signer</th></tr>' +
         (d.live_forms || []).map(function (f) { var t = f.hub_form_templates || {}; return '<tr><td><b>' + esc(t.title || f.template_key) + '</b>' + (f.po_ref ? '<div class="small muted">PO ' + esc(f.po_ref) + '</div>' : '') + '</td><td><span class="pill ' + (f.needs_resign ? 'err' : f.status === 'signed' ? 'ok' : 'gold') + '">' + (f.needs_resign ? 'sign again' : esc(f.status)) + '</span></td><td class="small">' + esc(f.signer_name || '') + (f.signed_at ? '<br>' + fmtDate(f.signed_at) : '') + '</td></tr>'; }).join('') +
         '</table></section><section class="card" style="margin-top:18px"><div class="kicker">Desk screenings</div><table class="t"><tr><th>Checklist</th><th>Status</th><th>Result</th></tr>' +
         (d.live_screenings || []).map(function (x) { return '<tr><td>' + esc(x.template_key) + '</td><td>' + esc(x.status) + '</td><td>' + (x.hard_stop ? '<span class="pill err">Hard stop</span>' : x.score != null ? 'Score ' + esc(x.score) : '') + '</td></tr>'; }).join('') + '</table></section>';
@@ -208,6 +210,22 @@
     var spec = d.screening_spec;
     if (spec) Object.keys(spec).forEach(function (k) { html += screeningCard(k, spec[k], (d.screenings || {})[k]); });
     return html;
+  }
+  // This order: the desk's own answers (PO, part numbers and quantities, ECCN...). Per-PO forms wait on these.
+  // An RTX card in the order lines or in the client's CRM quotes adds the PNY export questionnaire.
+  function orderCard() {
+    var o = st.order;
+    if (!o) { if (!st.orderLoading) { st.orderLoading = true; D.order().then(function (r) { st.order = r || { questions: [] }; st.orderLoading = false; render(); }).catch(function (e) { st.orderLoading = false; st.order = { questions: [], error: e.message }; render(); }); } return '<section class="card" style="margin-bottom:18px"><div class="kicker">This order</div><p class="small muted">Loading the order details...</p></section>'; }
+    if (!o.questions.length) return o.error ? '<section class="card" style="margin-bottom:18px"><div class="kicker">This order</div><p class="small muted">' + esc(o.error) + '</p></section>' : '';
+    return '<section class="card" style="margin-bottom:18px"><div class="spread"><div><div class="kicker">This order</div><h2>Order details for the per-order forms</h2><p class="sub">The client never sees these questions. Each signed per-order form is tied to the PO entered here.</p></div>' +
+      '<div class="small" style="text-align:right">' + (o.rtx && o.rtx.length ? '<span class="pill gold">RTX found: PNY questionnaire required</span><div class="muted" style="margin-top:6px">' + o.rtx.slice(0, 4).map(esc).join('<br>') + '</div>' : '<span class="pill">No RTX card found</span>') + '</div></div>' +
+      o.questions.map(function (q) {
+        var v = o.answers[q.id], id = 'ord_' + q.id.replace(/\W/g, '_');
+        var input = q.type === 'textarea' ? '<textarea id="' + id + '" data-ord="' + esc(q.id) + '" rows="3">' + esc(v || '') + '</textarea>'
+          : q.type === 'yesno' ? '<select id="' + id + '" data-ord="' + esc(q.id) + '"><option value=""></option><option value="yes"' + (v === 'yes' ? ' selected' : '') + '>Yes</option><option value="no"' + (v === 'no' ? ' selected' : '') + '>No</option></select>'
+          : '<input id="' + id + '" data-ord="' + esc(q.id) + '" value="' + esc(v == null ? '' : v) + '">';
+        return '<div class="field"><label for="' + id + '">' + esc(q.label) + (q.required ? '' : ' <span class="muted">(optional)</span>') + '</label>' + input + '<div class="small muted">' + (q.help ? esc(q.help) + ' ' : '') + (q.used_by.length ? 'Used by: ' + q.used_by.map(esc).join(', ') : '') + '</div></div>';
+      }).join('') + '<div class="row" style="margin-top:10px"><button class="btn sm" data-a="ordsave">Save order details</button></div></section>';
   }
   function screeningCard(k, sp, saved) {
     var done = saved && saved.status === 'complete', cur = st.scr[k] || (saved ? saved.items : null) || {};
@@ -253,10 +271,14 @@
     if (ds.rjno) { st.rejecting = null; render(); }
     if (ds.rjgo) run(D.verifyDoc(ds.rjgo, false, (document.getElementById('rjn').value || '').trim()), 'Sent back to the client.').then(function () { st.rejecting = null; render(); });
     if (ds.a === 'notify') { var uk = document.getElementById('ukind').value, um = (document.getElementById('umsg').value || '').trim(); run(D.notify(uk, um), DEMO ? 'Update recorded (demo: nothing was sent).' : 'Update sent to the client and logged.'); }
+    if (ds.a === 'ordsave') {
+      var ans = {}; Array.prototype.forEach.call(root.querySelectorAll('[data-ord]'), function (el) { ans[el.dataset.ord] = el.value.trim(); });
+      D.order(ans).then(function (r) { st.order = r; render(); toast(r && r.changed ? 'Order details saved. Forms that used them update now.' : 'Nothing changed.'); }).catch(function (x) { toast(x.message, true); });
+    }
     if (ds.a === 'chain') D.verifyChain().then(function (b) { toast(b && b.length ? 'Chain broken at entry ' + b[0].broken_at + '. Escalate to an admin.' : 'Chain intact: no entry has been changed or removed.', b && b.length); }).catch(function (x) { toast(x.message, true); });
   });
   root.addEventListener('change', function (e) {
-    if (e.target.id === 'pick') { st.clientId = e.target.value; st.scr = {}; load(); }
+    if (e.target.id === 'pick') { st.clientId = e.target.value; st.scr = {}; st.order = null; load(); }
     if (e.target.id === 'reppick') run(D.setRep(e.target.value), e.target.value ? 'Account rep saved. They now get the unfinished-file alerts.' : 'Account rep set to the CRM account owner.');
     if (e.target.dataset.scr) { (st.scr[e.target.dataset.scr] = st.scr[e.target.dataset.scr] || {})[e.target.dataset.fld] = e.target.value; render(); }
   });
