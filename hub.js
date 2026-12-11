@@ -19,8 +19,10 @@
   function api(route, body) {
     if (DEMO) return window.HubDemo.client(route, body);
     return fetch(FN + '?r=' + encodeURIComponent(route), { method: route === 'me' ? 'GET' : 'POST', headers: { 'Content-Type': 'application/json', 'x-hub-session': store.get(SKEY) || '' }, body: route === 'me' ? undefined : JSON.stringify(body || {}) })
-      .then(function (r) { return r.json().then(function (j) { if (r.status === 401) { store.del(SKEY); st.me = null; render(); } if (!r.ok) throw new Error(j.error || 'Something went wrong.'); return j; }); });
+      .then(function (r) { return r.json().then(function (j) { if (r.status === 401) { store.del(SKEY); clearWork(); render(); } if (!r.ok) throw new Error(j.error || 'Something went wrong.'); return j; }); });
   }
+  // Drafts, a half-done signature and the authorization wizard belong to the person who was signed in.
+  function clearWork() { st.me = null; st.qdraft = {}; st.signing = null; st.revoking = false; st.auth = { step: 0, scope: 'selected', oems: [], cats: [], purpose: '', title: '', sig: '', code: '', sent: false }; }
   function act(p, ok) { return p.then(function () { if (ok) toast(ok); return refresh(); }).catch(function (e) { toast(e.message, true); }); }
   function refresh() { return api('me').then(function (me) { st.me = me; render(); }); }
   function prefOf(oemId) { var p = (st.me.prefs || []).filter(function (x) { return x.oem_id === oemId; })[0]; return p ? p.choice : null; }
@@ -85,7 +87,7 @@
       ['Sign the release authorization', a ? 'Signed ' + fmtDate(a.signed_at) + ' by ' + a.signer_name + '. Valid until ' + fmtDate(a.valid_until) + '.' : 'Not signed yet. We share nothing until you sign.', !!a, 'authorize']
     ]);
     var done = steps.filter(function (s) { return s[2]; }).length, pct = Math.round(done / steps.length * 100);
-    var firstOpen = steps.findIndex ? steps.findIndex(function (s) { return !s[2]; }) : -1;
+    var firstOpen = steps.findIndex(function (s) { return !s[2] && s[3] !== 'overview'; });   // the dossier is our desk's step, not the client's
     var expiring = me.documents.filter(function (x) { return x.status === 'verified' && x.expires_on && daysTo(x.expires_on) <= 30; });
     var rel = me.releases || [];
     return '<div class="grid g2"><section class="card"><div class="kicker">Readiness</div><h2>' + (pct === 100 ? 'Your file is ready to share' : 'Your file is ' + pct + '% ready') + '</h2>' +
@@ -223,7 +225,7 @@
       (rel.length ? '<table class="t"><tr><th>Ref</th><th>OEM</th><th>What</th><th>When</th></tr>' + rel.map(function (r) { return '<tr><td class="mono small">' + esc(r.ref) + '</td><td><b>' + esc(oemName(r.oem_id)) + '</b></td><td class="small">' + r.categories.map(catLabel).map(esc).join(', ') + '<br><span class="muted">' + (r.document_ids || []).length + ' document' + ((r.document_ids || []).length === 1 ? '' : 's') + '</span></td><td class="small">' + fmtDate(r.released_at) + '</td></tr>'; }).join('') + '</table>' : '<p class="muted small">No releases yet.</p>') +
       '<h3 style="margin-top:20px">Authorizations</h3>' + (auths.length ? '<table class="t"><tr><th>Ref</th><th>Signed</th><th>Status</th></tr>' + auths.map(function (a) { return '<tr><td class="mono small">' + esc(a.ref) + '</td><td class="small">' + esc(a.signer_name) + ' · ' + fmtDate(a.signed_at) + '</td><td><span class="pill ' + (a.status === 'active' ? 'ok' : a.status === 'revoked' ? 'err' : '') + '">' + esc(a.status) + '</span></td></tr>'; }).join('') + '</table>' : '<p class="muted small">None signed yet.</p>') +
       '</section><section class="card"><div class="kicker">Audit trail</div><h2>Who did what</h2><p class="sub">Recorded on a tamper-evident log. Entries cannot be edited or deleted.</p><ul class="tl">' +
-      (me.audit || []).map(function (e) { return '<li><time>' + fmtTime(e.at) + '</time><span>' + esc(e.action) + (e.target ? ' <span class="muted">· ' + esc(e.target) + '</span>' : '') + '<br><span class="small muted">' + esc(e.actor) + '</span></span></li>'; }).join('') + '</ul></section></div>';
+      (me.audit && me.audit.length ? '' : '<li><span class="small muted">No activity recorded yet.</span></li>') + (me.audit || []).map(function (e) { return '<li><time>' + fmtTime(e.at) + '</time><span>' + esc(e.action) + (e.target ? ' <span class="muted">· ' + esc(e.target) + '</span>' : '') + '<br><span class="small muted">' + esc(e.actor) + '</span></span></li>'; }).join('') + '</ul></section></div>';
   }
   function team() {
     return '<section class="card"><div class="kicker">Team</div><h2>People on this file</h2><p class="sub">Owners and signers can sign authorizations and change OEM choices. Contributors upload documents. Viewers can only look. To add someone, ask your Chief Negotiators lead.</p>' +
@@ -235,7 +237,11 @@
   function isFormDoc(k) { var t = st.me.doc_types.filter(function (x) { return x.key === k; })[0]; return !!(t && t.form); }
   function ans() { var a = {}, b = (st.me.intake && st.me.intake.answers) || {}; Object.keys(b).forEach(function (k) { a[k] = b[k]; }); Object.keys(st.qdraft).forEach(function (k) { a[k] = st.qdraft[k]; }); return a; }
   function has(v) { return !(v == null || v === '' || (Array.isArray(v) && !v.length)); }
-  function applies(q, a) { var w = q.when; if (!w) return true; var v = a[w.q]; if ('eq' in w) return v === w.eq; if ('ne' in w) return has(v) && v !== w.ne; return has(v); }
+  function applies(q, a, d) {   // a question applies when its condition holds and the question it hangs on applies too
+    var w = q.when; if (!w) return true; if ((d || 0) > 10) return false;
+    var p = st.me && st.me.questionnaire ? st.me.questionnaire.questions.filter(function (x) { return x.id === w.q; })[0] : null;
+    if (p && !applies(p, a, (d || 0) + 1)) return false;
+    var v = a[w.q]; if ('eq' in w) return v === w.eq; if ('ne' in w) return has(v) && v !== w.ne; return has(v); }
   function myForms() { return (st.me.forms || []).filter(function (f) { return prefOf(f.oem_id) !== 'excluded'; }); }
   function formsToSign() { return myForms().filter(function (f) { return f.signer === 'client' && (f.status === 'ready' || f.status === 'resign'); }); }
   function isSupply(f) { return f.group === 'supply' || f.oem_id == null; }
@@ -330,7 +336,7 @@
       var btns = (f.sample && !ex && f.signer === 'client' ? '<a class="btn sm ghost" href="' + esc(f.sample) + '" target="_blank" rel="noopener">Open pre-filled form</a>' : '') +
         (f.download && !ex ? '<a class="btn sm ghost" href="' + esc(f.download) + '" rel="noopener">Download to sign</a>' : '') +
         (upOk ? '<label class="drop">' + (up ? 'Replace signed copy' : 'Upload signed copy') + '<input type="file" data-up="' + esc(t.key) + '" data-form="' + esc(f.title) + '" accept=".pdf,.png,.jpg,.jpeg"></label>' : '') +
-        (f.status === 'needs_answers' && !ex ? '<button class="btn sm" data-a="goq" data-q1="' + esc(f.open[0]) + '">Answer them</button>' : '') +
+        (f.status === 'needs_answers' && !ex && wantedForms().some(function (w) { return w.key === f.key; }) ? '<button class="btn sm" data-a="goq" data-q1="' + esc(f.open[0]) + '">Answer them</button>' : '') +
         ((f.status === 'ready' || f.status === 'resign') && f.signer === 'client' && !ex ? (canSign() ? '<button class="btn sm gold" data-a="fsign" data-f="' + esc(f.key) + '">Review and sign</button>' : '<span class="small muted">An owner or signer signs this.</span>') : '');
       var panel = st.signing && st.signing.key === f.key ? signPanel(f) : '';
       return '<div class="form-row"><div><div class="lab">' + esc(f.title) + '</div><div class="small muted">' + detail + '</div></div><div class="fr-right">' + pill + '<div class="row">' + btns + '</div></div></div>' + panel;
@@ -366,14 +372,14 @@
   root.addEventListener('click', function (e) {
     var t = e.target.closest('[data-tab],[data-a],[data-pref],[data-qsec]'); if (!t) return;
     if (t.dataset.qsec) { st.qsec = t.dataset.qsec; render(); return; }
-    if (t.dataset.tab) { st.tab = t.dataset.tab; if (st.tab !== 'authorize') st.auth.step = 0; render(); window.scrollTo(0, 0); return; }
+    if (t.dataset.tab) { st.tab = t.dataset.tab; if (st.tab !== 'authorize') st.auth.step = 0; render(); window.scrollTo(0, 0); if (st.tab === 'forms' && !DEMO) refresh().catch(function () {}); return; }
     if (t.dataset.pref) return act(api('prefs', { oem_id: t.dataset.oem, choice: t.dataset.pref }), t.dataset.pref === 'excluded' ? 'Excluded. Nothing goes to this OEM.' : 'Saved.');
     var a = t.dataset.a; e.preventDefault();
     if (a === 'reset') { window.HubDemo.reset(); st.auth = { step: 0, scope: 'selected', oems: [], cats: [], purpose: '', title: '', sig: '', code: '', sent: false }; refresh(); }
     if (a === 'code') { st.email = (document.getElementById('em').value || '').trim().toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(st.email)) return toast('Enter a valid email address.', true); api('auth/start', { email: st.email }).then(function () { st.codeSent = true; render(); }).catch(function (x) { toast(x.message, true); }); }
     if (a === 'back') { st.codeSent = false; render(); }
     if (a === 'verify') api('auth/verify', { email: st.email, code: document.getElementById('cd').value.trim() }).then(function (r) { store.set(SKEY, r.session); return refresh(); }).catch(function (x) { toast(x.message, true); });
-    if (a === 'signout') api('auth/signout').finally(function () { store.del(SKEY); st.me = null; st.codeSent = false; render(); });
+    if (a === 'signout') api('auth/signout').finally(function () { store.del(SKEY); clearWork(); st.codeSent = false; st.tab = 'overview'; render(); });
     if (a === 'newauth') { st.auth.step = 1; render(); }
     if (a === 'qlater') return api('link/email').then(function (r) { toast(r.emailed ? 'Sent. Check your inbox for a one-click link back to your file.' : (r.note || 'Check your inbox.')); }).catch(function (x) { toast(x.message, true); });
     if (a === 'qsave') return api('intake/save', { answers: st.qdraft }).then(function (r) { st.qdraft = {}; toast((r.flagged && r.flagged.length ? 'Saved. ' + r.flagged.length + ' signed form' + (r.flagged.length > 1 ? 's need' : ' needs') + ' signing again.' : 'Saved.') +
@@ -385,6 +391,7 @@
     if (a === 'fcancel') { st.signing = null; render(); }
     if (a === 'fcode') { var sg = st.signing; sg.sig = document.getElementById('fsig').value.trim(); sg.title = document.getElementById('fttl').value.trim(); sg.read = document.getElementById('fread').checked;
       if (!sg.read) return toast('Please confirm you have read the pre-filled form.', true);
+      if (!st.me.member.name) return toast('Your profile has no full name yet, so you cannot sign. Ask your Chief Negotiators lead to add it.', true); 
       if (sg.sig.toLowerCase() !== st.me.member.name.toLowerCase()) return toast('Type your full name exactly as shown: ' + st.me.member.name, true);
       api(DEMO ? 'authorize/code' : 'forms/code', { key: sg.key }).then(function () { sg.sent = true; render(); toast('Code sent to ' + st.me.member.email); }).catch(function (x) { toast(x.message, true); }); }
     if (a === 'fsigngo') { var sg2 = st.signing; api('forms/sign', { key: sg2.key, signature_text: sg2.sig, signer_title: sg2.title, code: document.getElementById('fcd').value.trim() })
@@ -398,7 +405,7 @@
       if (A().step === 2) { if (!A().cats.length) return toast('Tick at least one kind of information.', true); A().purpose = document.getElementById('purp').value.trim(); if (!A().purpose) return toast('Add the purpose.', true); }
       A().step++; render();
     }
-    if (a === 'sigcode') { A().sig = document.getElementById('sig').value.trim(); A().title = document.getElementById('ttl').value.trim(); if (A().sig.toLowerCase() !== st.me.member.name.toLowerCase()) return toast('Type your full name exactly as shown: ' + st.me.member.name, true); api('authorize/code').then(function () { A().sent = true; render(); toast('Code sent to ' + st.me.member.email); }).catch(function (x) { toast(x.message, true); }); }
+    if (a === 'sigcode') { if (!st.me.member.name) return toast('Your profile has no full name yet, so you cannot sign. Ask your Chief Negotiators lead to add it.', true); A().sig = document.getElementById('sig').value.trim(); A().title = document.getElementById('ttl').value.trim(); if (A().sig.toLowerCase() !== st.me.member.name.toLowerCase()) return toast('Type your full name exactly as shown: ' + st.me.member.name, true); api('authorize/code').then(function () { A().sent = true; render(); toast('Code sent to ' + st.me.member.email); }).catch(function (x) { toast(x.message, true); }); }
     if (a === 'sign') {
       var code = document.getElementById('scd').value.trim();
       api('authorize', { scope_mode: A().scope, oem_ids: A().scope === 'selected' ? A().oems : [], data_categories: A().cats, purpose: A().purpose, signer_title: A().title, signature_text: A().sig, code: code })
@@ -407,11 +414,11 @@
   });
   root.addEventListener('change', function (e) {
     var t = e.target;
-    if (t.dataset.up) upload(t.dataset.up, t.files[0], t.dataset.form ? OUTSIDE + t.dataset.form : null);
+    if (t.dataset.up) { var fl = t.files[0]; t.value = ''; upload(t.dataset.up, fl, t.dataset.form ? OUTSIDE + t.dataset.form : null); }
     if (t.dataset.qm) { var mv = (ans()[t.dataset.qm] || []).slice(), mi = mv.indexOf(t.value); if (t.checked && mi < 0) mv.push(t.value); if (!t.checked && mi >= 0) mv.splice(mi, 1); st.qdraft[t.dataset.qm] = mv; render(); }
     if (t.dataset.q) { var qv = t.value; if (t.dataset.list) qv = qv.split(',').map(function (x) { return x.trim(); }).filter(Boolean); if (t.type === 'number' && qv !== '') qv = +qv; st.qdraft[t.dataset.q] = qv; if (t.type === 'radio' || t.tagName === 'SELECT') render(); else markDirty(); }
     if (t.dataset.own) { var cur = ans()[t.dataset.own] || [], rows = cur.map(function (r) { return { name: r.name, pct: r.pct, country: r.country }; }); while (rows.length <= +t.dataset.i) rows.push({ name: '', pct: '', country: '' });
-      rows[+t.dataset.i][t.dataset.f] = t.dataset.f === 'pct' && t.value !== '' ? +t.value : t.value; st.qdraft[t.dataset.own] = rows; markDirty(); }
+      rows[+t.dataset.i][t.dataset.f] = t.dataset.f === 'pct' && t.value !== '' && isFinite(+t.value) ? +t.value : t.value; st.qdraft[t.dataset.own] = rows; markDirty(); }
     if (t.dataset.a === 'newoems') act(api('prefs', { open_to_new_oems: t.checked }), 'Saved.');
     if (t.name === 'scope') { A().scope = t.value; render(); }
     if (t.dataset.aoem) { var o = A().oems, i = o.indexOf(t.dataset.aoem); if (t.checked && i < 0) o.push(t.dataset.aoem); if (!t.checked && i >= 0) o.splice(i, 1); }
