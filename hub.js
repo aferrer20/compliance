@@ -86,13 +86,24 @@
     var req = {}; st.me.oems.forEach(function (o) { if (prefOf(o.id) === 'open') o.required_docs.forEach(function (k) { req[k] = 1; }); });
     return Object.keys(req).filter(function (k) { if (isFormDoc(k) || WE_PREP[k]) return false; var x = currentDoc(k); return !x || x.status === 'rejected' || (x.expires_on && daysTo(x.expires_on) < 0); }).length;
   }
+  // Step 1: the GPU buyer vetting. Until one is on file the buyer files it here; after that it is our desk's step.
+  function vetUrl() { var me = st.me; return 'buyer-vetting.html?e=' + encodeURIComponent(me.member.email || '') + '&c=' + encodeURIComponent(me.client.legal_name || '') + '&ref=' + encodeURIComponent(me.client.ref || ''); }
+  function vetStep(me, vetOk) {
+    var t = 'Company profile and buyer vetting', v = me.vetting, got = me.vetting_received;
+    if (vetOk) return [t, 'Approved' + (v.approval_expires ? '. Re-vetting due ' + fmtDate(v.approval_expires) + '.' : '.'), true, 'overview'];
+    if (v && ['declined', 'on_hold'].indexOf(v.status) >= 0) return [t, 'Our compliance desk will contact you about your vetting.', false, 'overview'];
+    if (v && v.status === 'info_requested') return [t, 'Our compliance desk needs a little more from you. We will email you what is needed.', false, 'overview'];
+    if (v || got) return [t, 'Received. Our compliance desk is reviewing it.', false, 'overview'];
+    if (DEMO) return [t, 'Under review by our compliance desk.', false, 'overview'];
+    return [t, 'Not filed yet. File the GPU buyer vetting once so our desk can screen your company. Nothing goes to any manufacturer until it is approved. Already filed it? Our desk links it to your file once it arrives.', false, 'vetting'];
+  }
   function overview() {
     var me = st.me, a = activeAuth(), open = me.oems.filter(function (o) { return prefOf(o.id) === 'open'; });
     var vetOk = me.vetting && ['approved', 'conditional'].indexOf(me.vetting.status) >= 0;
     var missing = needDocs();
     var qOpen = qOpenCount(), toSign = formsToSign().length, waitSite = myForms().filter(function (f) { return f.status === 'waiting_site'; }).length;
     var steps = [
-      ['Company profile and buyer dossier', vetOk ? 'Approved' + (me.vetting.approval_expires ? '. Re-vetting due ' + fmtDate(me.vetting.approval_expires) + '.' : '.') : 'Under review by our compliance desk.', vetOk, 'overview'],
+      vetStep(me, vetOk),
       ['Choose the OEMs you are open to', open.length ? open.length + ' open, ' + me.oems.filter(function (o) { return prefOf(o.id) === 'excluded'; }).length + ' excluded.' : 'None chosen yet.', open.length > 0 || me.client.open_to_new_oems, 'oems']]
       .concat(me.questionnaire ? [
       ['Answer the OEM questionnaire once', qOpen ? qOpen + ' question' + (qOpen > 1 ? 's' : '') + ' still open for the OEMs you chose.' : 'Every question your OEMs ask is answered.', qOpen === 0, 'questionnaire'],
@@ -108,7 +119,7 @@
     var pend = { pending: 'Our compliance desk is reviewing your new file. You can keep going in the meantime: answer the questionnaire and sign your forms. Nothing is shared with any manufacturer until our desk approves your file and you sign the release authorization.', first_approved: 'Our compliance desk has given your file its first approval and the final approval is next. You can keep going in the meantime.' }[me.client.desk_approval];
     return (pend ? '<div class="note pend"><b>Desk review in progress.</b> ' + esc(pend) + '</div>' : '') + '<div class="grid g2"><section class="card"><div class="kicker">Readiness</div><h2>' + (pct === 100 ? 'Your file is ready to share' : 'Your file is ' + pct + '% ready') + '</h2>' +
       '<div class="ready" style="margin-top:12px"><div class="ring" style="--p:' + pct + '"><div><div><b>' + done + '/' + steps.length + '</b><br><span>steps</span></div></div></div><ul class="steps">' +
-      steps.map(function (s, i) { return '<li class="' + (s[2] ? 'done' : (i === firstOpen ? 'now' : '')) + '"><span class="ck">' + (s[2] ? '✓' : '') + '</span><div><div class="t">' + s[0] + '</div><div class="d">' + esc(s[1]) + '</div></div></li>'; }).join('') +
+      steps.map(function (s, i) { return '<li class="' + (s[2] ? 'done' : (i === firstOpen ? 'now' : '')) + '"><span class="ck">' + (s[2] ? '✓' : '') + '</span><div><div class="t">' + s[0] + '</div><div class="d">' + esc(s[1]) + (s[3] === 'vetting' ? ' <a href="' + esc(vetUrl()) + '" target="_blank" rel="noopener">File the vetting</a>' : '') + '</div></div></li>'; }).join('') +
       '</ul></div></section>' +
       '<section class="card"><div class="kicker">Where your file has gone</div><h2>' + (rel.length ? rel.length + ' release' + (rel.length > 1 ? 's' : '') : 'No releases yet') + '</h2><p class="sub">Every time we share your file with an OEM, it shows here with exactly what went.</p>' +
       (rel.length ? '<table class="t"><tr><th>OEM</th><th>Shared</th><th>When</th></tr>' + rel.slice(0, 5).map(function (r) { return '<tr><td><b>' + esc(oemName(r.oem_id)) + '</b><div class="small muted">' + esc(r.purpose || '') + '</div></td><td class="small">' + r.categories.map(catLabel).map(esc).join(', ') + '</td><td class="small">' + fmtDate(r.released_at) + (r.status === 'acknowledged' ? '<br><span class="pill ok">Received</span>' : '') + '</td></tr>'; }).join('') + '</table>' : '<p class="muted small">Nothing has been shared. ' + (a ? 'We will prepare a package when an OEM you are open to has stock that fits your order.' : 'Sign the authorization when you are ready.') + '</p>') +
@@ -116,7 +127,7 @@
       (expiring.length ? '<section class="card" style="margin-top:18px"><div class="kicker">Coming up</div><h3>Documents to renew</h3>' + expiring.map(function (x) { var n = daysTo(x.expires_on); return '<div class="spread small" style="padding:8px 0;border-top:1px solid var(--line-2)"><span>' + esc(docLabel(x.doc_key)) + '</span><span class="pill ' + (n < 0 ? 'err' : 'warn') + '">' + (n < 0 ? 'Expired ' + fmtDate(x.expires_on) : 'Expires ' + fmtDate(x.expires_on)) + '</span></div>'; }).join('') + '</section>' : '') +
       reviewCard() +
       '<section class="card" style="margin-top:18px"><div class="spread"><div><div class="kicker">Next step</div><h3>' + (firstOpen < 0 ? 'Nothing needed from you right now' : esc(steps[firstOpen][0])) + '</h3></div>' +
-      (firstOpen >= 0 ? '<button class="btn gold" data-tab="' + steps[firstOpen][3] + '">Continue</button>' : '') + '</div></section>';
+      (firstOpen < 0 ? '' : steps[firstOpen][3] === 'vetting' ? '<a class="btn gold" href="' + esc(vetUrl()) + '" target="_blank" rel="noopener">File the vetting</a>' : '<button class="btn gold" data-tab="' + steps[firstOpen][3] + '">Continue</button>') + '</div></section>';
   }
 
   // ---------- the NVIDIA compliance review: where the file stands and every update we have sent ----------
