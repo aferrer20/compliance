@@ -216,6 +216,8 @@
     var who = S.member.email;
     switch (route) {
       case 'auth/start': return { ok: true, message: 'Demo: use code 123456.' };
+      case 'start/begin': return { ok: true, message: 'Demo: use code 123456.' };
+      case 'start/verify': if (body.code !== '123456') fail('That code is not right. In the demo, use 123456.'); S.client.desk_approval = 'pending'; log(body.email, 'client', 'Started a new file'); return { session: 'demo' };
       case 'auth/verify': if (body.code !== '123456') fail('That code is not right. In the demo, use 123456.'); log(body.email, 'client', 'Signed in'); return { session: 'demo' };
       case 'me': return JSON.parse(JSON.stringify({ client: S.client, member: S.member, members: S.member.role === 'owner' ? S.members : [], vetting: S.vetting,
         oems: S.oems.filter(function (o) { return o.kind === 'oem'; }).map(function (o) { return { id: o.id, slug: o.slug, name: o.name, kind: o.kind, regions: o.regions, product_lines: o.product_lines, required_docs: o.required_docs, required_categories: o.required_categories, partner_of: o.partner_of }; }),

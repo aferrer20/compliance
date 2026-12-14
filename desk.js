@@ -28,7 +28,7 @@
         return q(sb.from('vetting_reviewers').select('email,role').eq('email', s.user.email.toLowerCase()).maybeSingle()).then(function (rev) { if (!rev) throw new Error('Not a compliance desk member.'); me = rev; });
       });
     }
-    function clients() { return q(sb.from('hub_clients').select('id,ref,legal_name,display_name,status,brand').order('legal_name')); }
+    function clients() { return q(sb.from('hub_clients').select('id,ref,legal_name,display_name,status,brand,desk_approval').order('legal_name')); }
     function data(clientId) {
       return Promise.all([
         q(sb.from('hub_clients').select('*').eq('id', clientId).single()),
@@ -82,6 +82,7 @@
       send: function (id) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/release', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ release_id: id }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
       verifyChain: function () { return q(sb.rpc('hub_audit_verify')); },
       setRep: function (email) { return q(sb.from('hub_clients').update({ owner_rep: email || null }).eq('id', st.clientId)); },
+      fileApprove: function (decision, reason) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/file-approve', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, decision: decision, reason: reason || null }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
       order: function (answers) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/order', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, answers: answers || null }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); }
     };
   })();
@@ -100,6 +101,7 @@
     verifyChain: function () { return Promise.resolve([]); },
     setRep: function () { return Promise.resolve(); },
     order: function () { return Promise.resolve(null); },
+    fileApprove: function (decision) { var c = window.HubDemo.desk.data().client; c.desk_approval = decision === 'decline' ? 'declined' : (c.desk_approval === 'pending' ? 'first_approved' : 'approved'); return Promise.resolve(); },
     siteSigned: function (k) { return wrap(function () { window.HubDemo.desk.siteSigned(k); }); },
     screen: function (k, a, done) { return wrap(function () { window.HubDemo.desk.screen(k, a, done); }); },
     rescreen: function (k) { return wrap(function () { window.HubDemo.desk.rescreen(k); }); }
@@ -114,15 +116,29 @@
       '<header class="hub-top"><div class="wrap"><div class="hub-mast"><span class="lockup"><img class="cn" src="assets/brand/cn-white.png" alt="The Chief Negotiators"><span class="bar"></span><img class="ssp" src="assets/brand/ssp-white.png" alt="Strategic Supply Partners"></span>' +
       '<span class="client-mark">Compliance desk' + (DEMO ? '<span class="view-switch" style="margin-left:10px">' + ['analyst', 'approver', 'admin'].map(function (r) { return '<button data-as="' + r + '" aria-pressed="' + (role === r) + '">' + r[0].toUpperCase() + r.slice(1) + '</button>'; }).join('') + '</span>' : '<br><b>' + esc(D.email() || '') + ' · ' + esc(role || '') + '</b>') + '</span></div>' +
       '<div class="hub-hero"><div class="eyebrow">OEM releases</div><h1>Release only what the client signed for.</h1><p>Each package is checked against the client\'s signed authorization, OEM choices, verified documents and vetting at the moment it is prepared, approved and sent. Two people approve every release before it is sent.</p>' +
-      (st.clients.length > 1 ? '<div class="field" style="max-width:360px;margin-top:14px"><select id="pick">' + st.clients.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === st.clientId ? ' selected' : '') + '>' + esc(c.legal_name) + ' · ' + esc(c.ref) + '</option>'; }).join('') + '</select></div>' : '') +
+      (st.clients.length > 1 ? '<div class="field" style="max-width:360px;margin-top:14px"><select id="pick">' + st.clients.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === st.clientId ? ' selected' : '') + '>' + esc(c.legal_name) + ' · ' + esc(c.ref) + (c.desk_approval === 'pending' || c.desk_approval === 'first_approved' ? ' · awaiting approval' : '') + '</option>'; }).join('') + '</select></div>' : '') +
       '<nav class="hub-tabs">' + [['matrix', 'Who can receive']].concat(!DEMO || window.HUB_QUESTIONS ? [['forms', 'Forms and screening']] : []).concat([['releases', 'Release log'], ['updates', 'Client updates'], ['docs', 'Document review'], ['audit', 'Audit']]).map(function (t) { return '<button data-v="' + t[0] + '" aria-selected="' + (st.view === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</nav></div></div></header>' +
       '<main class="hub-main"><div class="wrap">' + inner + '</div></main>';
   }
   function head() {
     var d = st.data, a = d.auth;
-    return '<div class="grid g3" style="margin-bottom:18px"><div class="card"><div class="kicker">Client</div><h3>' + esc(d.client.legal_name) + '</h3><div class="small muted">' + esc(d.client.ref) + ' · ' + esc(d.client.status) + '</div>' + repLine(d) + '</div>' +
+    return fileApproval(d) + '<div class="grid g3" style="margin-bottom:18px"><div class="card"><div class="kicker">Client</div><h3>' + esc(d.client.legal_name) + '</h3><div class="small muted">' + esc(d.client.ref) + ' · ' + esc(d.client.status) + '</div>' + repLine(d) + '</div>' +
       '<div class="card"><div class="kicker">Vetting</div><h3>' + esc(d.vetting.status || 'none') + '</h3><div class="small muted">' + (d.vetting.approval_expires ? 'Re-vet by ' + fmtDate(d.vetting.approval_expires) : '') + '</div></div>' +
       '<div class="card"><div class="kicker">Signed authorization</div>' + (a ? '<h3>' + esc(a.ref) + ' · ' + (a.scope_mode === 'all_open' ? 'all open OEMs' : a.oem_ids.length + ' OEMs') + '</h3><div class="small muted">' + esc(a.signer_name) + ' · valid to ' + fmtDate(a.valid_until) + '<br>' + a.data_categories.map(catLabel).map(esc).join(', ') + '</div>' : '<h3 style="color:var(--err)">None</h3><div class="small muted">Nothing can be released until the client signs.</div>') + '</div></div>';
+  }
+  // Self-started files (Dec 14 2026): the step 1 approver approves first, then step 2. Either can decline, which ends the client's access.
+  function fileApproval(d) {
+    var c = d.client, s = c.desk_approval;
+    if (!s || s === 'not_needed') return '';
+    var ap = d.approvers || [], n1 = (ap.filter(function (x) { return x.step === 1; })[0] || {}).name || 'Step 1', n2 = (ap.filter(function (x) { return x.step === 2; })[0] || {}).name || 'step 2';
+    var txt = { pending: 'This buyer started the file themselves on ' + fmtDate(c.self_started_at) + '. ' + n1 + ' approves first, then ' + n2 + '. Nothing can be released until both approvals are in.',
+      first_approved: n1 + ' approved on ' + fmtDate(c.file_first_approved_at) + '. The final approval is ' + n2 + '\'s.',
+      approved: 'Self-started file, approved by ' + (c.file_first_approved_by || '') + ' and ' + (c.file_approved_by || '') + ' on ' + fmtDate(c.file_approved_at) + '.',
+      declined: 'Declined: ' + (c.file_decline_reason || '') + ' The client can no longer sign in.' }[s] || '';
+    var open = s === 'pending' || s === 'first_approved';
+    return '<div class="card" style="margin-bottom:18px;border-left:4px solid #D2B67E"><div class="kicker">Self-started file · desk approval</div><h3>' +
+      ({ pending: 'Waiting for ' + esc(n1) + '\'s approval', first_approved: 'Waiting for ' + esc(n2) + '\'s final approval', approved: 'Approved', declined: 'Declined' }[s]) + '</h3><p class="small muted">' + esc(txt) + '</p>' +
+      (open ? '<div class="row"><button class="btn gold" data-fa="approve">' + (s === 'pending' ? 'Approve (step 1)' : 'Give final approval') + '</button><button class="btn ghost" data-fa="decline">Decline</button></div>' : '') + '</div>';
   }
   // Account rep: gets the unfinished-file alerts with Luisa and Amanda. The file's own pick, else the CRM account owner.
   function repLine(d) {
@@ -263,6 +279,10 @@
     // One send per click: the button locks until the result is back, so a double click cannot send a package twice.
     if (ds.send) { if (st.sending) return; st.sending = true; t.disabled = true; run(D.send(ds.send), DEMO ? 'Marked released (demo: nothing was sent).' : 'Sent to the OEM and logged. The client was emailed that their file is in review.').finally(function () { st.sending = false; }); }
     if (ds.ack) run(D.ack(ds.ack), 'Receipt recorded.');
+    if (ds.fa) {
+      if (ds.fa === 'decline') { var why = window.prompt('Why are you declining this file? The client loses access. We do not email them.'); if (!why || why.trim().length < 10) return toast('Give a reason of at least 10 characters.', true); run(D.fileApprove('decline', why.trim()), 'File declined. The client can no longer sign in.'); }
+      else run(D.fileApprove('approve'), st.data.client.desk_approval === 'pending' ? 'First approval recorded. The final approver has been emailed.' : 'File approved. The client was emailed.');
+    }
     if (ds.wd) { st.withdrawing = ds.wd; render(); }
     if (ds.wdno) { st.withdrawing = null; render(); }
     if (ds.wdgo) run(D.withdraw(ds.wdgo, (document.getElementById('wdr').value || '').trim()), 'Withdrawn.').then(function () { st.withdrawing = null; render(); });
@@ -285,7 +305,7 @@
 
   window.HubDesk = {
     start: function () {
-      return D.init().then(D.clients).then(function (cs) { st.clients = cs; st.clientId = cs[0] && cs[0].id; return st.clientId ? load() : (root.innerHTML = frame('<div class="card">No client files yet.</div>')); })
+      return D.init().then(D.clients).then(function (cs) { st.clients = cs; var want = new URLSearchParams(location.search).get('client'); st.clientId = (cs.filter(function (c) { return c.id === want; })[0] || cs.filter(function (c) { return c.desk_approval === 'pending' || c.desk_approval === 'first_approved'; })[0] || cs[0] || {}).id; return st.clientId ? load() : (root.innerHTML = frame('<div class="card">No client files yet.</div>')); })
         .catch(function (e) { root.innerHTML = '<div class="signin"><h2>Compliance desk</h2><p class="muted">' + (e.message === 'signin' ? 'Sign in on the review desk first, then come back.' : esc(e.message)) + '</p><a class="btn" href="review.html">Go to the review desk</a></div>'; });
     },
     refresh: function () { return st.clientId ? load() : null; }

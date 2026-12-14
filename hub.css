@@ -174,3 +174,11 @@ table.t tr:hover td{background:#FDFBF7}
 .review .timeline { list-style: none; margin: 12px 0 0; padding: 0 0 0 16px; border-left: 2px solid #E3DCCD; }
 .review .timeline li { position: relative; padding: 0 0 14px 6px; }
 .review .timeline li::before { content: ""; position: absolute; left: -23px; top: 4px; width: 10px; height: 10px; border-radius: 5px; background: #D2B67E; border: 2px solid #fff; }
+
+/* start a GPU file (Dec 14 2026) */
+.signin.start{max-width:520px}
+.start-cta{margin-top:22px;padding-top:18px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:6px;align-items:flex-start}
+.start-cta b{color:var(--ink);font-size:15px}
+.hp{position:absolute;left:-10000px;top:auto;width:1px;height:1px;overflow:hidden}
+.note.pend{background:#F8F5EE;border-left:4px solid #D2B67E;border-radius:6px;padding:14px 16px;margin:0 0 18px;color:#2B3650;font-size:14px;line-height:1.6}
+.note.pend b{color:#0E1C3A}

@@ -55,10 +55,25 @@
 
   // ---------- sign in ----------
   function signin() {
-    return '<div class="signin"><div class="kicker">Client sign-in</div><h2>Your Compliance Hub</h2><p class="muted small">Enter the email address we invited. We send a one-time code each time you sign in, so there is no password to keep. Every email we send you also has a one-click link back to your file.</p><p class="muted small">Buying GPUs and not invited yet? Email <a href="mailto:amanda@thechiefnegotiators.com">amanda@thechiefnegotiators.com</a> and we will open your file.</p>' +
+    if (st.mode === 'start') return startForm();
+    return '<div class="signin"><div class="kicker">Client sign-in</div><h2>Your Compliance Hub</h2><p class="muted small">Enter the email address on your compliance file. We send a one-time code each time you sign in, so there is no password to keep. Every email we send you also has a one-click link back to your file.</p>' +
       (!st.codeSent ? '<div class="field"><label for="em">Work email</label><input id="em" type="email" autocomplete="email" value="' + esc(st.email || (DEMO ? 'jordan@northwind.example' : '')) + '"></div><button class="btn" data-a="code">Email me a code</button>'
         : '<div class="field"><label for="cd">Six-digit code sent to ' + esc(st.email) + '</label><input id="cd" inputmode="numeric" maxlength="6" autocomplete="one-time-code"' + (DEMO ? ' placeholder="Demo code: 123456"' : '') + '></div><div class="row"><button class="btn" data-a="verify">Sign in</button><button class="btn ghost" data-a="back">Use another email</button></div>') +
-      '</div>';
+      '<div class="start-cta"><b>Buying GPUs and new to us?</b><span class="muted small">Start your compliance file in a minute. We email you a code to confirm your address.</span><button class="btn ghost" data-a="tostart">Start a GPU file</button></div></div>';
+  }
+  // A buyer opens their own file (Amanda, Dec 14 2026). Our desk approves it in two steps before anything is released.
+  function startForm() {
+    var f = st.start || {};
+    if (st.startSent) return '<div class="signin"><div class="kicker">Start a GPU file</div><h2>Check your email</h2><p class="muted small">We sent a six-digit code to <b>' + esc(f.email) + '</b>. Enter it here to open your file. It works for 10 minutes.</p>' +
+      '<div class="field"><label for="scd2">Six-digit code</label><input id="scd2" inputmode="numeric" maxlength="6" autocomplete="one-time-code"' + (DEMO ? ' placeholder="Demo code: 123456"' : '') + '></div>' +
+      '<div class="row"><button class="btn" data-a="startverify">Open my file</button><button class="btn ghost" data-a="startback">Change details</button></div></div>';
+    function fld(id, label, type, ac, req) { return '<div class="field"><label for="' + id + '">' + label + (req ? '' : ' <span class="muted">(optional)</span>') + '</label><input id="' + id + '" type="' + type + '" autocomplete="' + ac + '" value="' + esc(f[id.slice(3)] || '') + '"></div>'; }
+    return '<div class="signin start"><div class="kicker">Start a GPU file</div><h2>Open your compliance file</h2>' +
+      '<p class="muted small">Tell us who you are and we email you a code to confirm your work address. Your file opens straight away. You answer one questionnaire, we fill in every manufacturer\'s forms from it, and you review and sign. Nothing is shared with any manufacturer until you sign a release authorization and our desk has approved your file.</p>' +
+      fld('st-legal_name', 'Company legal name', 'text', 'organization', 1) + fld('st-name', 'Your full name', 'text', 'name', 1) + fld('st-title', 'Your title', 'text', 'organization-title', 0) +
+      fld('st-email', 'Work email', 'email', 'email', 1) + fld('st-phone', 'Phone', 'tel', 'tel', 0) + fld('st-country', 'Country', 'text', 'country-name', 0) +
+      '<div class="hp" aria-hidden="true"><label for="st-website">Website</label><input id="st-website" type="text" tabindex="-1" autocomplete="off"></div>' +
+      '<div class="row"><button class="btn" data-a="startgo">Email me a code</button><button class="btn ghost" data-a="tosignin">I already have a file</button></div></div>';
   }
 
   // Forms the client never provides: we fill these from the questionnaire (Amanda, Dec 8 2026).
@@ -90,7 +105,8 @@
     var firstOpen = steps.findIndex(function (s) { return !s[2] && s[3] !== 'overview'; });   // the dossier is our desk's step, not the client's
     var expiring = me.documents.filter(function (x) { return x.status === 'verified' && x.expires_on && daysTo(x.expires_on) <= 30; });
     var rel = me.releases || [];
-    return '<div class="grid g2"><section class="card"><div class="kicker">Readiness</div><h2>' + (pct === 100 ? 'Your file is ready to share' : 'Your file is ' + pct + '% ready') + '</h2>' +
+    var pend = { pending: 'Our compliance desk is reviewing your new file. You can keep going in the meantime: answer the questionnaire and sign your forms. Nothing is shared with any manufacturer until our desk approves your file and you sign the release authorization.', first_approved: 'Our compliance desk has given your file its first approval and the final approval is next. You can keep going in the meantime.' }[me.client.desk_approval];
+    return (pend ? '<div class="note pend"><b>Desk review in progress.</b> ' + esc(pend) + '</div>' : '') + '<div class="grid g2"><section class="card"><div class="kicker">Readiness</div><h2>' + (pct === 100 ? 'Your file is ready to share' : 'Your file is ' + pct + '% ready') + '</h2>' +
       '<div class="ready" style="margin-top:12px"><div class="ring" style="--p:' + pct + '"><div><div><b>' + done + '/' + steps.length + '</b><br><span>steps</span></div></div></div><ul class="steps">' +
       steps.map(function (s, i) { return '<li class="' + (s[2] ? 'done' : (i === firstOpen ? 'now' : '')) + '"><span class="ck">' + (s[2] ? '✓' : '') + '</span><div><div class="t">' + s[0] + '</div><div class="d">' + esc(s[1]) + '</div></div></li>'; }).join('') +
       '</ul></div></section>' +
@@ -379,6 +395,20 @@
     if (a === 'reset') { window.HubDemo.reset(); st.auth = { step: 0, scope: 'selected', oems: [], cats: [], purpose: '', title: '', sig: '', code: '', sent: false }; refresh(); }
     if (a === 'code') { st.email = (document.getElementById('em').value || '').trim().toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(st.email)) return toast('Enter a valid email address.', true); api('auth/start', { email: st.email }).then(function () { st.codeSent = true; render(); }).catch(function (x) { toast(x.message, true); }); }
     if (a === 'back') { st.codeSent = false; render(); }
+    if (a === 'tostart') { st.mode = 'start'; st.startSent = false; render(); }
+    if (a === 'tosignin') { st.mode = 'signin'; render(); }
+    if (a === 'startback') { st.startSent = false; render(); }
+    if (a === 'startgo') {
+      var v = function (id) { var x = document.getElementById('st-' + id); return x ? x.value.trim() : ''; };
+      st.start = { legal_name: v('legal_name'), name: v('name'), title: v('title'), email: v('email').toLowerCase(), phone: v('phone'), country: v('country') };
+      if (st.start.legal_name.length < 2) return toast('Enter your company\'s legal name.', true);
+      if (st.start.name.length < 2) return toast('Enter your full name.', true);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(st.start.email)) return toast('Enter a valid work email address.', true);
+      api('start/begin', Object.assign({ website: v('website') }, st.start)).then(function () { st.startSent = true; render(); }).catch(function (x) { toast(x.message, true); });
+    }
+    if (a === 'startverify') api('start/verify', { email: st.start.email, code: document.getElementById('scd2').value.trim() })
+      .then(function (r) { store.set(SKEY, r.session); st.mode = 'signin'; st.startSent = false; st.tab = 'questionnaire'; toast('Your file is open. Start with the questionnaire.'); return refresh(); })
+      .catch(function (x) { toast(x.message, true); });
     if (a === 'verify') api('auth/verify', { email: st.email, code: document.getElementById('cd').value.trim() }).then(function (r) { store.set(SKEY, r.session); return refresh(); }).catch(function (x) { toast(x.message, true); });
     if (a === 'signout') api('auth/signout').finally(function () { store.del(SKEY); clearWork(); st.codeSent = false; st.tab = 'overview'; render(); });
     if (a === 'newauth') { st.auth.step = 1; render(); }
@@ -435,6 +465,6 @@
       .catch(function (x) { if (store.get(SKEY)) return refresh().catch(function () { render(); }); render(); toast(x.message, true); });
     return true;
   }
-  window.HubClient = { start: function () { if (resume()) return; if (store.get(SKEY)) refresh().catch(function () { render(); }); else render(); }, reset: function () { st.me = null; }, refresh: function () { if (st.me) refresh(); } };
+  window.HubClient = { start: function () { if (resume()) return; if (/[?&]start=1\b/.test(location.search) && !store.get(SKEY)) st.mode = 'start'; if (store.get(SKEY)) refresh().catch(function () { render(); }); else render(); }, reset: function () { st.me = null; }, refresh: function () { if (st.me) refresh(); } };
   if (!window.HUB_DEFER_START) window.HubClient.start();
 })();
