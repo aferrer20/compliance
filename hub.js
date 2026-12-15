@@ -151,13 +151,16 @@
       '<span class="pill gold">' + me.documents.filter(function (x) { return x.status === 'verified'; }).length + ' verified</span></div>' +
       me.categories.filter(function (c) { return byCat[c.key]; }).map(function (c) {
         return '<div class="cat"><h4>' + esc(c.label) + (c.restricted ? ' · shared only with an OEM that requires it' : '') + '</h4>' + byCat[c.key].map(function (t) {
+          var of = t.ours ? ourFormFor(t.key) : null;
+          if (t.ours && !(of && oursNeeded(of))) t = Object.assign({}, t, { ours: false, form: null,   // not needed on this file: a plain, optional upload
+            note: of && of.when ? 'Only if you apply for credit terms in the last step of the questionnaire. We then prepare it from your answers for you to sign.' : '' });
           var x = currentDoc(t.key), need = required[t.key];
           var badge = !x ? (weFill(t) ? '<span class="pill gold">We fill this</span>' : need ? '<span class="pill warn">Needed</span>' : '<span class="pill">Optional</span>')
             : x.status === 'verified' ? (x.expires_on && daysTo(x.expires_on) < 0 ? '<span class="pill err">Expired</span>' : x.expires_on && daysTo(x.expires_on) <= 30 ? '<span class="pill warn">Renew soon</span>' : '<span class="pill ok"><span class="dot"></span>Verified</span>')
             : x.status === 'rejected' ? '<span class="pill err">Needs a new copy</span>' : '<span class="pill gold">In review</span>';
           return '<div class="doc"><div><div class="lab">' + esc(t.label) + '</div><div class="file">' +
             (!x && t.ours ? 'Nothing to upload. We prepare this from your questionnaire answers and you sign it in the forms tab. You can upload your own instead' + (need ? '. Needed by ' + esc(need.join(', ')) : '')
-            : !x && t.form ? 'Produced from your questionnaire answers and signed in the OEM forms tab' + (need ? '. Needed by ' + esc(need.join(', ')) : '') : !x && WE_PREP[t.key] ? 'Nothing to upload. We fill this form from your questionnaire answers when an OEM needs it, and you only sign it' + (need ? '. Needed by ' + esc(need.join(', ')) : '') : x ? esc(x.file_name) + ' · ' + fmtDate(x.uploaded_at) + (x.expires_on ? ' · valid to ' + fmtDate(x.expires_on) : '') + (x.review_note ? '<br><span style="color:var(--err)">' + esc(x.review_note) + '</span>' : '') : (need ? 'Needed by ' + esc(need.join(', ')) : 'Upload if you have it')) +
+            : !x && t.form ? 'Produced from your questionnaire answers and signed in the OEM forms tab' + (need ? '. Needed by ' + esc(need.join(', ')) : '') : !x && WE_PREP[t.key] ? 'Nothing to upload. We fill this form from your questionnaire answers when an OEM needs it, and you only sign it' + (need ? '. Needed by ' + esc(need.join(', ')) : '') : x ? esc(x.file_name) + ' · ' + fmtDate(x.uploaded_at) + (x.expires_on ? ' · valid to ' + fmtDate(x.expires_on) : '') + (x.review_note ? '<br><span style="color:var(--err)">' + esc(x.review_note) + '</span>' : '') : (need ? 'Needed by ' + esc(need.join(', ')) : t.note ? esc(t.note) : 'Upload if you have it')) +
             '</div></div>' + badge + (t.ours ? '<div class="row"><button class="btn sm ghost" data-tab="forms">Review and sign</button>' + (canUpload() ? '<label class="drop">' + (x ? 'Replace' : 'Upload my own') + '<input type="file" data-up="' + esc(t.key) + '" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt"></label>' : '') + '</div>'
               : t.form ? '<button class="btn sm ghost" data-tab="forms">Sign in OEM forms</button>' : WE_PREP[t.key] ? '<span></span>' : canUpload() ? '<label class="drop">' + (x ? 'Replace' : 'Upload') + '<input type="file" data-up="' + esc(t.key) + '" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt"></label>' : '<span></span>') + '</div>';
         }).join('') + '</div>';
@@ -268,7 +271,17 @@
     var p = st.me && st.me.questionnaire ? st.me.questionnaire.questions.filter(function (x) { return x.id === w.q; })[0] : null;
     if (p && !applies(p, a, (d || 0) + 1)) return false;
     var v = a[w.q]; if ('eq' in w) return v === w.eq; if ('ne' in w) return has(v) && v !== w.ne; return has(v); }
-  function myForms() { return (st.me.forms || []).filter(function (f) { return prefOf(f.oem_id) !== 'excluded'; }); }
+  function myForms() { return (st.me.forms || []).filter(function (f) { return prefOf(f.oem_id) !== 'excluded' && (!isOurs(f) || oursNeeded(f)); }); }
+  // A company document we prepare is needed only when an OEM the client is open to (every OEM, if none is chosen yet)
+  // requires its document type, or, for the credit application and trade references, once the client applies for credit
+  // terms in the optional last step (Dec 15 2026: "the main stuff should only be the OEM docs").
+  function oursNeeded(f) {
+    if (f.when) return applies({ when: f.when }, ans());
+    var any = st.me.oems.some(function (o) { return prefOf(o.id) === 'open'; }), req = {};
+    st.me.oems.forEach(function (o) { if (!any || prefOf(o.id) === 'open') (o.required_docs || []).forEach(function (k) { req[k] = 1; }); });
+    return !!req[f.doc_key];
+  }
+  function ourFormFor(docKey) { return (st.me.forms || []).filter(function (f) { return isOurs(f) && f.doc_key === docKey; })[0] || null; }
   function formsToSign() { return myForms().filter(function (f) { return f.signer === 'client' && (f.status === 'ready' || f.status === 'resign'); }); }
   // Our company documents (group "file": ownership, board, trade references, credit application) belong to no OEM.
   function isOurs(f) { return f.group === 'file'; }
@@ -278,7 +291,7 @@
     return open.length ? open.concat(all.filter(function (f) { return f.oem_id == null; })) : all;
   }
   function neededQs() {   // questions used by a form of an OEM the client is open to (all, if none chosen yet)
-    var keys = { vetting: 1 }; wantedForms().forEach(function (f) { keys[f.key] = 1; });   // our buyer vetting questions are always asked
+    var keys = { vetting: 1, credit_terms: 1 }; wantedForms().forEach(function (f) { keys[f.key] = 1; });   // our buyer vetting questions and the optional credit terms question are always asked
     return st.me.questionnaire.questions.filter(function (q) { return q.used_by.some(function (k) { return keys[k]; }); });
   }
   function qOpenCount() { if (!st.me || !st.me.questionnaire) return 0; var a = ans(); return neededQs().filter(function (q) { return q.required && applies(q, a) && !has(a[q.id]); }).length; }
@@ -313,7 +326,7 @@
     var sec = Qn.sections.filter(function (s) { return s.key === st.qsec; })[0];
     var qs = need.filter(function (q) { return q.section === st.qsec && applies(q, a); });
     return '<section class="card"><div class="spread"><div><div class="kicker">One compliance questionnaire</div><h2>Answer once. We fill in each OEM\'s own form.</h2>' +
-      '<p class="sub">This is the only form you fill in. It holds our own buyer vetting and the questions Dell, Lenovo, Supermicro, Aivres, Giga Computing and PNY ask on their own forms, the due diligence our supply partners ask for, and the details for the company documents we prepare for you (ownership and management, board of directors, trade references and credit application), merged so you answer each one once. Our desk reviews your file when every required answer is in. We only show what the OEMs you are open to need. Change an answer later and any form that used it comes back to you to sign again.</p></div>' +
+      '<p class="sub">This is the only form you fill in. It holds our own buyer vetting and the questions Dell, Lenovo, Supermicro, Aivres, Giga Computing and PNY ask on their own forms, and the due diligence our supply partners ask for, merged so you answer each one once. Any company document an OEM needs, such as your ownership structure, we prepare from these answers for you to sign. The last step, credit terms, is optional. Our desk reviews your file when every required answer is in. We only show what the OEMs you are open to need. Change an answer later and any form that used it comes back to you to sign again.</p></div>' +
       '<div class="qprog"><b>' + pct + '%</b><span>' + done + ' of ' + req.length + ' required answered</span><div class="bar"><i style="width:' + pct + '%"></i></div></div></div></section>' +
       '<div class="qwrap"><nav class="qnav">' + secs.map(function (s) {
         var sq = need.filter(function (q) { return q.section === s.key && q.required && applies(q, a); }), sd = sq.filter(function (q) { return has(a[q.id]); }).length;
@@ -337,7 +350,7 @@
   // ---------- OEM forms ----------
   function forms() {
     var me = st.me, byOem = {}, order = [], supply = [], ours = [];
-    (me.forms || []).forEach(function (f) { if (isOurs(f)) { ours.push(f); return; } if (isSupply(f)) { supply.push(f); return; } if (!byOem[f.oem_id]) { byOem[f.oem_id] = []; order.push(f.oem_id); } byOem[f.oem_id].push(f); });
+    (me.forms || []).forEach(function (f) { if (isOurs(f)) { if (oursNeeded(f)) ours.push(f); return; } if (isSupply(f)) { supply.push(f); return; } if (!byOem[f.oem_id]) { byOem[f.oem_id] = []; order.push(f.oem_id); } byOem[f.oem_id].push(f); });
     order.sort(function (x, y) { var r = { open: 0, null: 1, excluded: 2 }; return r[prefOf(x)] - r[prefOf(y)]; });
     function typeOf(f) { return me.doc_types.filter(function (x) { return x.form === f.key; })[0] || null; }
     function docOf(f) { var t = typeOf(f); return t ? currentDoc(t.key) : null; }
@@ -382,7 +395,7 @@
           byOem[oid].map(function (f) { return row(f, ex); }).join('') + '</section>';
       }).join('') +
       (ours.length ? '<section class="card formgrp"><div class="spread"><h3>Your company documents</h3><span class="pill gold">We prepare these</span></div>' +
-        '<p class="small muted">Manufacturers and supply partners ask for an ownership and management structure, a board of directors list, trade references and a credit application. We produce each one from your questionnaire answers, so you only review and sign. If you would rather use your own, upload it in Documents and we use yours instead.</p>' +
+        '<p class="small muted">We produce these from your questionnaire answers, so you only review and sign. You see one here when a manufacturer you are open to asks for it, and the credit application and trade references once you apply for credit terms. If you would rather use your own, upload it in Documents and we use yours instead.</p>' +
         ours.map(function (f) { return row(f, false); }).join('') + '</section>' : '') +
       (supply.length ? '<section class="card formgrp"><div class="spread"><h3>For our supply partners</h3><span class="pill">Needed with each order</span></div>' +
         '<p class="small muted">The partners who supply your hardware run their own due diligence. We fill their questionnaire from your answers, so there is nothing new to write.</p>' +
