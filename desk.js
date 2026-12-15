@@ -20,6 +20,7 @@
   var live = (function () {
     var sb = null, me = null;
     function q(p) { return p.then(function (r) { if (r.error) throw new Error(r.error.message); return r.data; }); }
+    function edge(route, body) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=' + route, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify(body) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); }
     function init() {
       if (!window.supabase || !SB_KEY) return Promise.reject(new Error('Desk is not configured.'));
       sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { storageKey: 'cnssp-vetting-auth', persistSession: true } });
@@ -54,14 +55,15 @@
           c.account_id ? q(sb.from('accounts').select('owner_id').eq('id', c.account_id).maybeSingle()).catch(function () { return null; }) : Promise.resolve(null),
           // GPU buyer vettings the desk can link to this file, best matches first (same email, the file's ref, or the company name)
           q(sb.from('vetting_submissions').select('id,ref,entity_name,contact_email,status,created_at,answers->>quoteRef').eq('kind', 'buyer').order('created_at', { ascending: false }).limit(200)).catch(function () { return []; }),
-          q(sb.from('hub_members').select('email').eq('client_id', clientId)).catch(function () { return []; })]).then(function (vv) {
+          q(sb.from('hub_members').select('email').eq('client_id', clientId)).catch(function () { return []; }),
+          edge('desk/file-vetting', { client_id: clientId, decision: 'status' }).catch(function () { return null; })]).then(function (vv) {
           var vet = vv[0], own = vv[1] && reps.filter(function (x) { return x.id === vv[1].owner_id; })[0];
           var mails = (vv[3] || []).map(function (m) { return (m.email || '').toLowerCase(); }), nm = (c.legal_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
           var cands = (vv[2] || []).map(function (v) {
             var en = (v.entity_name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
             v.match = (v.quoteRef || '').trim().toUpperCase() === (c.ref || '').toUpperCase() ? 'file ref' : mails.indexOf((v.contact_email || '').toLowerCase()) >= 0 ? 'same email' : (nm.length > 3 && en.length > 3 && (en.indexOf(nm) >= 0 || nm.indexOf(en) >= 0)) ? 'same company' : '';
             return v; }).sort(function (a, b) { return (b.match ? 1 : 0) - (a.match ? 1 : 0); });
-          var D = { vet_candidates: cands, reps: reps, crm_rep: own || null, approvers: r[12], live_forms: r[9], live_screenings: r[10], updates: r[11].map(function (u) { return { at: u.at, kind: u.target, oem: u.detail && u.detail.oem, message: u.detail && u.detail.message, actor: u.actor, sent: u.detail && u.detail.sent, recipients: u.detail && u.detail.recipients }; }), client: c, vetting: vet, auth: auth, documents: docs, doc_types: r[7], categories: window.HUB_CATEGORIES || [], audit: r[6].map(function (e) { return { at: e.at, actor: e.actor, kind: e.actor_kind, action: e.action, target: e.target }; }),
+          var D = { file_vetting: vv[4], vet_candidates: cands, reps: reps, crm_rep: own || null, approvers: r[12], live_forms: r[9], live_screenings: r[10], updates: r[11].map(function (u) { return { at: u.at, kind: u.target, oem: u.detail && u.detail.oem, message: u.detail && u.detail.message, actor: u.actor, sent: u.detail && u.detail.sent, recipients: u.detail && u.detail.recipients }; }), client: c, vetting: vet, auth: auth, documents: docs, doc_types: r[7], categories: window.HUB_CATEGORIES || [], audit: r[6].map(function (e) { return { at: e.at, actor: e.actor, kind: e.actor_kind, action: e.action, target: e.target }; }),
             releases: r[5].map(function (x) { var o = oems.filter(function (y) { return y.id === x.oem_id; })[0]; x.oem_name = o ? o.name : 'OEM'; return x; }) };
           return Promise.all(oems.map(function (o) {
             var pkg = pkgFor(o, auth, docs, r[7]);
@@ -91,6 +93,7 @@
       verifyChain: function () { return q(sb.rpc('hub_audit_verify')); },
       setRep: function (email) { return q(sb.from('hub_clients').update({ owner_rep: email || null }).eq('id', st.clientId)); },
       linkVetting: function (id) { return q(sb.from('hub_clients').update({ vetting_id: id || null }).eq('id', st.clientId)); },
+      fileVetting: function (decision, reason) { return edge('desk/file-vetting', { client_id: st.clientId, decision: decision, reason: reason || null }); },
       fileApprove: function (decision, reason) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/file-approve', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, decision: decision, reason: reason || null }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
       order: function (answers) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/order', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, answers: answers || null }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); }
     };
@@ -110,6 +113,7 @@
     verifyChain: function () { return Promise.resolve([]); },
     setRep: function () { return Promise.resolve(); },
     linkVetting: function () { return Promise.resolve(); },
+    fileVetting: function (decision) { var c = window.HubDemo.desk.data().client; c.file_vetting = decision === 'decline' ? 'declined' : (c.file_vetting === 'first_approved' ? 'approved' : 'first_approved'); return Promise.resolve(); },
     order: function () { return Promise.resolve(null); },
     fileApprove: function (decision) { var c = window.HubDemo.desk.data().client; c.desk_approval = decision === 'decline' ? 'declined' : (c.desk_approval === 'pending' ? 'first_approved' : 'approved'); return Promise.resolve(); },
     siteSigned: function (k) { return wrap(function () { window.HubDemo.desk.siteSigned(k); }); },
@@ -133,7 +137,7 @@
   function head() {
     var d = st.data, a = d.auth;
     return fileApproval(d) + '<div class="grid g3" style="margin-bottom:18px"><div class="card"><div class="kicker">Client</div><h3>' + esc(d.client.legal_name) + '</h3><div class="small muted">' + esc(d.client.ref) + ' · ' + esc(d.client.status) + '</div>' + repLine(d) + '</div>' +
-      '<div class="card"><div class="kicker">Vetting</div><h3>' + esc(d.vetting.status || 'none') + '</h3><div class="small muted">' + (d.vetting.ref ? esc(d.vetting.ref) + ' · ' : '') + (d.vetting.approval_expires ? 'Re-vet by ' + fmtDate(d.vetting.approval_expires) : '') + '</div>' + vetLine(d) + '</div>' +
+      '<div class="card"><div class="kicker">Buyer vetting</div>' + fileVetCard(d) + vetLine(d) + '</div>' +
       '<div class="card"><div class="kicker">Signed authorization</div>' + (a ? '<h3>' + esc(a.ref) + ' · ' + (a.scope_mode === 'all_open' ? 'all open OEMs' : a.oem_ids.length + ' OEMs') + '</h3><div class="small muted">' + esc(a.signer_name) + ' · valid to ' + fmtDate(a.valid_until) + '<br>' + a.data_categories.map(catLabel).map(esc).join(', ') + '</div>' : '<h3 style="color:var(--err)">None</h3><div class="small muted">Nothing can be released until the client signs.</div>') + '</div></div>';
   }
   // Self-started files (Dec 14 2026): the step 1 approver approves first, then step 2. Either can decline, which ends the client's access.
@@ -150,17 +154,37 @@
       ({ pending: 'Waiting for ' + esc(n1) + '\'s approval', first_approved: 'Waiting for ' + esc(n2) + '\'s final approval', approved: 'Approved', declined: 'Declined' }[s]) + '</h3><p class="small muted">' + esc(txt) + '</p>' +
       (open ? '<div class="row"><button class="btn gold" data-fa="approve">' + (s === 'pending' ? 'Approve (step 1)' : 'Give final approval') + '</button><button class="btn ghost" data-fa="decline">Decline</button></div>' : '') + '</div>';
   }
+  // One buyer form (Dec 15 2026): the completed questionnaire is the vetting. Step 1 approves, then step 2; either can decline.
+  // An earlier standalone GPU buyer vetting, if linked, still counts.
+  function fileVetCard(d) {
+    var c = d.client, s = c.file_vetting || null, fv = d.file_vetting || {}, v = d.vetting || {};
+    var ap = d.approvers || [], n1 = (ap.filter(function (x) { return x.step === 1; })[0] || {}).name || 'Step 1', n2 = (ap.filter(function (x) { return x.step === 2; })[0] || {}).name || 'step 2';
+    var linkedOk = ['approved', 'conditional'].indexOf(v.status) >= 0 && !(v.approval_expires && v.approval_expires < new Date().toISOString().slice(0, 10));
+    var expired = s === 'approved' && c.file_vetting_expires && c.file_vetting_expires < new Date().toISOString().slice(0, 10);
+    var open = typeof fv.open === 'number' ? fv.open : null;
+    var h = s === 'approved' && !expired ? 'Approved' : s === 'first_approved' ? 'Waiting for ' + n2 : s === 'declined' ? 'Declined' : linkedOk ? 'Approved (earlier vetting)' : open ? 'Questionnaire not complete' : 'Waiting for ' + n1;
+    var t = s === 'approved' ? (expired ? 'Past its re-vetting date. Approve the file again.' : 'Approved by ' + (c.file_vetting_first_by || '') + ' and ' + (c.file_vetting_by || '') + '. Re-vet by ' + fmtDate(c.file_vetting_expires) + '.')
+      : s === 'first_approved' ? n1 + ' approved on ' + fmtDate(c.file_vetting_first_at) + '. The final approval is ' + n2 + '\'s.'
+      : s === 'declined' ? 'Declined: ' + (c.file_vetting_note || '') + ' Releases stay blocked.'
+      : linkedOk ? 'Linked vetting ' + (v.ref || '') + (v.approval_expires ? ', re-vet by ' + fmtDate(v.approval_expires) : '') + '.'
+      : open ? open + ' required question' + (open === 1 ? '' : 's') + ' still open. Approve once the buyer finishes.'
+      : open === 0 ? 'The questionnaire is complete. ' + n1 + ' approves first, then ' + n2 + '.' : n1 + ' approves the completed questionnaire first, then ' + n2 + '.';
+    if (fv.changed_since && s) t += ' The client has changed answers since this decision.';
+    var canAct = !(s === 'approved' && !expired) && (open === 0 || DEMO || s === 'first_approved');
+    return '<h3' + (s === 'declined' ? ' style="color:var(--err)"' : '') + '>' + esc(h) + '</h3><div class="small muted">' + esc(t) + '</div>' +
+      (canAct ? '<div class="row" style="margin-top:8px"><button class="btn sm gold" data-fv="approve">' + (s === 'first_approved' ? 'Give final approval' : 'Approve (step 1)') + '</button>' + (s === 'declined' ? '' : '<button class="btn sm ghost" data-fv="decline">Decline</button>') + '</div>' : '');
+  }
   // Account rep: gets the unfinished-file alerts with Luisa and Amanda. The file's own pick, else the CRM account owner.
   // Link the buyer's GPU buyer vetting to the file. Release checks need a linked vetting that is approved or conditional.
   function vetLine(d) {
     if (DEMO) return '';
     var cs = d.vet_candidates || [], cur = d.client.vetting_id || '';
-    if (!cs.length && !cur) return '<div class="small muted" style="margin-top:8px">No GPU buyer vetting filed yet. The client\'s hub asks them to file one.</div>';
+    if (!cs.length && !cur) return '';
     if (cur && !cs.some(function (v) { return v.id === cur; })) cs = [{ id: cur, ref: d.vetting.ref || 'Linked vetting', entity_name: '', contact_email: '', status: d.vetting.status || '', match: '' }].concat(cs);
-    var opts = '<option value="">' + (cur ? 'Unlink this vetting' : 'Link a GPU buyer vetting') + '</option>' + cs.map(function (v) {
+    var opts = '<option value="">' + (cur ? 'Unlink this vetting' : 'None linked') + '</option>' + cs.map(function (v) {
       return '<option value="' + esc(v.id) + '"' + (v.id === cur ? ' selected' : '') + '>' + esc((v.match ? '★ ' + v.match + ': ' : '') + v.ref + ' · ' + (v.entity_name || 'no name') + ' · ' + (v.contact_email || '') + ' · ' + v.status) + '</option>'; }).join('');
     var sug = !cur && cs.filter(function (v) { return v.match; }).length;
-    return '<label class="small muted" style="display:block;margin-top:8px">' + (sug ? sug + ' likely match' + (sug > 1 ? 'es' : '') + ' (★)' : 'Linked vetting') + '<select id="vetpick" style="display:block;width:100%;margin-top:4px">' + opts + '</select></label>';
+    return '<label class="small muted" style="display:block;margin-top:8px">' + (cur ? 'Earlier GPU buyer vetting' : sug ? 'Or link an earlier GPU buyer vetting: ' + sug + ' likely match' + (sug > 1 ? 'es' : '') + ' (★)' : 'Or link an earlier GPU buyer vetting') + '<select id="vetpick" style="display:block;width:100%;margin-top:4px">' + opts + '</select></label>';
   }
   function repLine(d) {
     if (!d.reps || !d.reps.length) return '';
@@ -304,6 +328,10 @@
       if (ds.fa === 'decline') { var why = window.prompt('Why are you declining this file? The client loses access. We do not email them.'); if (!why || why.trim().length < 10) return toast('Give a reason of at least 10 characters.', true); run(D.fileApprove('decline', why.trim()), 'File declined. The client can no longer sign in.'); }
       else run(D.fileApprove('approve'), st.data.client.desk_approval === 'pending' ? 'First approval recorded. The final approver has been emailed.' : 'File approved. The client was emailed.');
     }
+    if (ds.fv) {
+      if (ds.fv === 'decline') { var fw = window.prompt('Why are you declining this buyer\'s vetting? Releases stay blocked. We do not email the client.'); if (!fw || fw.trim().length < 10) return toast('Give a reason of at least 10 characters.', true); run(D.fileVetting('decline', fw.trim()), 'Vetting declined. Releases stay blocked.'); }
+      else run(D.fileVetting('approve'), st.data.client.file_vetting === 'first_approved' ? 'Vetting approved. Releases can go ahead once the rest is in place.' : 'First vetting approval recorded. The final approver has been emailed.');
+    }
     if (ds.wd) { st.withdrawing = ds.wd; render(); }
     if (ds.wdno) { st.withdrawing = null; render(); }
     if (ds.wdgo) run(D.withdraw(ds.wdgo, (document.getElementById('wdr').value || '').trim()), 'Withdrawn.').then(function () { st.withdrawing = null; render(); });
@@ -321,7 +349,7 @@
   root.addEventListener('change', function (e) {
     if (e.target.id === 'pick') { st.clientId = e.target.value; st.scr = {}; st.order = null; load(); }
     if (e.target.id === 'vetpick') { var vp = e.target.value, vc = (st.data.vet_candidates || []).filter(function (v) { return v.id === vp; })[0];
-      if (!vp && !confirm('Unlink the vetting from this file? Releases stay blocked until one is linked again.')) { render(); return; }
+      if (!vp && !confirm('Unlink the earlier vetting from this file? Releases then need the desk to approve the completed file as the vetting.')) { render(); return; }
       if (vc && !vc.match && !confirm('This vetting does not match the file by email, ref or company. Link ' + vc.ref + ' (' + (vc.entity_name || '') + ') to ' + st.data.client.legal_name + '?')) { render(); return; }
       run(D.linkVetting(vp), vp ? 'Vetting ' + (vc ? vc.ref : '') + ' linked. Release checks now use it.' : 'Vetting unlinked.'); }
     if (e.target.id === 'reppick') run(D.setRep(e.target.value), e.target.value ? 'Account rep saved. They now get the unfinished-file alerts.' : 'Account rep set to the CRM account owner.');
