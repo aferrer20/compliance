@@ -95,6 +95,7 @@
       linkVetting: function (id) { return q(sb.from('hub_clients').update({ vetting_id: id || null }).eq('id', st.clientId)); },
       fileVetting: function (decision, reason) { return edge('desk/file-vetting', { client_id: st.clientId, decision: decision, reason: reason || null }); },
       fileApprove: function (decision, reason) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/file-approve', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, decision: decision, reason: reason || null }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
+      fileQ: function (extra) { return edge('desk/file-questionnaire', Object.assign({ client_id: st.clientId }, extra || {})); },
       order: function (answers) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/order', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, answers: answers || null }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); }
     };
   })();
@@ -255,7 +256,7 @@
   function formsView() {
     var d = st.data;
     if (!DEMO) {
-      return head() + orderCard() + '<section class="card"><div class="kicker">OEM forms</div><h2>Prepared and signed forms</h2><table class="t"><tr><th>Form</th><th>Status</th><th>Signer</th></tr>' +
+      return head() + fileCard() + orderCard() + '<section class="card"><div class="kicker">OEM forms</div><h2>Prepared and signed forms</h2><table class="t"><tr><th>Form</th><th>Status</th><th>Signer</th></tr>' +
         (d.live_forms || []).map(function (f) { var t = f.hub_form_templates || {}; return '<tr><td><b>' + esc(t.title || f.template_key) + '</b>' + (f.po_ref ? '<div class="small muted">PO ' + esc(f.po_ref) + '</div>' : '') + '</td><td><span class="pill ' + (f.needs_resign ? 'err' : f.status === 'signed' ? 'ok' : 'gold') + '">' + (f.needs_resign ? 'sign again' : esc(f.status)) + '</span></td><td class="small">' + esc(f.signer_name || '') + (f.signed_at ? '<br>' + fmtDate(f.signed_at) : '') + '</td></tr>'; }).join('') +
         '</table></section><section class="card" style="margin-top:18px"><div class="kicker">Desk screenings</div><table class="t"><tr><th>Checklist</th><th>Status</th><th>Result</th></tr>' +
         (d.live_screenings || []).map(function (x) { return '<tr><td>' + esc(x.template_key) + '</td><td>' + esc(x.status) + '</td><td>' + (x.hard_stop ? '<span class="pill err">Hard stop</span>' : x.score != null ? 'Score ' + esc(x.score) : '') + '</td></tr>'; }).join('') + '</table></section>';
@@ -287,6 +288,26 @@
           : '<input id="' + id + '" data-ord="' + esc(q.id) + '" value="' + esc(v == null ? '' : v) + '">';
         return '<div class="field"><label for="' + id + '">' + esc(q.label) + (q.required ? '' : ' <span class="muted">(optional)</span>') + '</label>' + input + '<div class="small muted">' + (q.help ? esc(q.help) + ' ' : '') + (q.used_by.length ? 'Used by: ' + q.used_by.map(esc).join(', ') : '') + '</div></div>';
       }).join('') + '<div class="row" style="margin-top:10px"><button class="btn sm" data-a="ordsave">Save order details</button></div></section>';
+  }
+  // The client's questionnaire as the desk sees it (Dec 15 2026): the manufacturers picked, what is still missing
+  // (highlighted), what Vera filled from forwarded paperwork, and the supplier questions, held until we shop the requirement.
+  function fileCard() {
+    var f = st.fileQ;
+    if (!f) { if (!st.fileLoading) { st.fileLoading = true; D.fileQ().then(function (r) { st.fileQ = r; st.fileLoading = false; render(); }).catch(function (e) { st.fileLoading = false; st.fileQ = { error: e.message }; render(); }); } return '<section class="card" style="margin-bottom:18px"><div class="kicker">Client file</div><p class="small muted">Loading the questionnaire...</p></section>'; }
+    if (f.error) return '<section class="card" style="margin-bottom:18px"><div class="kicker">Client file</div><p class="small muted">' + esc(f.error) + '</p></section>';
+    var can = ['analyst', 'approver', 'admin'].indexOf(D.who()) >= 0, miss = f.missing || [];
+    return '<section class="card" style="margin-bottom:18px"><div class="spread"><div><div class="kicker">Client file</div><h2>' + f.answered + ' of ' + f.required + ' required answers in</h2>' +
+      '<p class="sub">' + (f.submitted_at ? 'Submitted by the client ' + fmtTime(f.submitted_at) + '. ' : 'Not submitted yet. ') + (f.from_paperwork ? f.from_paperwork + ' answer' + (f.from_paperwork > 1 ? 's' : '') + ' filled from paperwork forwarded to Vera. ' : '') + 'Picking a manufacturer here adds only the questions its forms need.</p></div>' +
+      '<div style="text-align:right"><span class="pill ' + (miss.length || !f.picked ? 'warn' : 'ok') + '">' + (!f.picked ? 'No manufacturer picked' : miss.length ? miss.length + ' still needed' : 'Complete') + '</span></div></div>' +
+      '<div class="row" style="flex-wrap:wrap;gap:6px;margin-top:6px">' + f.manufacturers.map(function (m) {
+        var on = m.choice === 'open';
+        return '<button class="btn sm ' + (on ? '' : 'ghost') + '" data-fpick="' + esc(m.id) + '" data-on="' + (on ? 1 : 0) + '"' + (can && m.choice !== 'excluded' ? '' : ' disabled') + ' title="' + (m.choice === 'excluded' ? 'The client excluded this manufacturer' : on ? 'Picked. Click to remove' : 'Click to pick for the client') + '">' + (on ? '✓ ' : '') + esc(m.name) + (m.choice === 'excluded' ? ' (excluded)' : '') + '</button>';
+      }).join('') + '</div>' +
+      (miss.length ? '<h3 style="margin-top:16px">Still needed</h3><ul class="tl">' + miss.slice(0, 60).map(function (q) { return '<li style="background:var(--warn-wash,#FBF3E2);padding:6px 10px;border-radius:4px"><span><span class="small muted">' + esc(q.section) + '</span><br>' + esc(q.label) + '</span></li>'; }).join('') + '</ul>' + (miss.length > 60 ? '<p class="small muted">and ' + (miss.length - 60) + ' more</p>' : '') : '') +
+      (f.differ && f.differ.length ? '<p class="small" style="margin-top:10px"><b>Forwarded paperwork disagrees with the saved answer on:</b> ' + f.differ.map(function (d) { return esc(d.label); }).join('; ') + '. The saved answer was kept.</p>' : '') +
+      '<div class="spread" style="margin-top:14px;border-top:1px solid var(--line-2);padding-top:12px"><div class="small">' + (f.supply_open ? '<b>Supplier questions are open</b> to the client' + (f.supply_opened_by ? ' (opened by ' + esc(f.supply_opened_by) + (f.supply_opened_at ? ', ' + fmtDate(f.supply_opened_at) : '') + ')' : '') + '.'
+        : '<b>Supplier questions are held</b> (' + (f.supply_held_questions || 0) + ' questions). Open them once we have shopped the requirement.') + '</div>' +
+      (can ? '<button class="btn sm ' + (f.supply_open ? 'ghost' : '') + '" data-fsupply="' + (f.supply_open ? 0 : 1) + '">' + (f.supply_open ? 'Hold supplier questions' : 'Ask supplier questions') + '</button>' : '') + '</div></section>';
   }
   function screeningCard(k, sp, saved) {
     var done = saved && saved.status === 'complete', cur = st.scr[k] || (saved ? saved.items : null) || {};
@@ -340,6 +361,8 @@
     if (ds.rjno) { st.rejecting = null; render(); }
     if (ds.rjgo) run(D.verifyDoc(ds.rjgo, false, (document.getElementById('rjn').value || '').trim()), 'Sent back to the client.').then(function () { st.rejecting = null; render(); });
     if (ds.a === 'notify') { var uk = document.getElementById('ukind').value, um = (document.getElementById('umsg').value || '').trim(); run(D.notify(uk, um), DEMO ? 'Update recorded (demo: nothing was sent).' : 'Update sent to the client and logged.'); }
+    if (ds.fpick) { var pk = {}; pk[ds.fpick] = ds.on === '1' ? 'clear' : 'open'; D.fileQ({ picks: pk }).then(function (r) { st.fileQ = r; render(); toast('Saved. The client now sees only the questions those manufacturers need.'); }).catch(function (x) { toast(x.message, true); }); }
+    if (ds.fsupply) { if (ds.fsupply === '1' && !confirm('Open the supplier questions to this client? Do this once we have shopped their requirement.')) return; D.fileQ({ supply_open: ds.fsupply === '1' }).then(function (r) { st.fileQ = r; render(); toast(r.supply_open ? 'Supplier questions are open to the client. We sent no email.' : 'Supplier questions are held again.'); }).catch(function (x) { toast(x.message, true); }); }
     if (ds.a === 'ordsave') {
       var ans = {}; Array.prototype.forEach.call(root.querySelectorAll('[data-ord]'), function (el) { ans[el.dataset.ord] = el.value.trim(); });
       D.order(ans).then(function (r) { st.order = r; render(); toast(r && r.changed ? 'Order details saved. Forms that used them update now.' : 'Nothing changed.'); }).catch(function (x) { toast(x.message, true); });
@@ -347,7 +370,7 @@
     if (ds.a === 'chain') D.verifyChain().then(function (b) { toast(b && b.length ? 'Chain broken at entry ' + b[0].broken_at + '. Escalate to an admin.' : 'Chain intact: no entry has been changed or removed.', b && b.length); }).catch(function (x) { toast(x.message, true); });
   });
   root.addEventListener('change', function (e) {
-    if (e.target.id === 'pick') { st.clientId = e.target.value; st.scr = {}; st.order = null; load(); }
+    if (e.target.id === 'pick') { st.clientId = e.target.value; st.scr = {}; st.order = null; st.fileQ = null; load(); }
     if (e.target.id === 'vetpick') { var vp = e.target.value, vc = (st.data.vet_candidates || []).filter(function (v) { return v.id === vp; })[0];
       if (!vp && !confirm('Unlink the earlier vetting from this file? Releases then need the desk to approve the completed file as the vetting.')) { render(); return; }
       if (vc && !vc.match && !confirm('This vetting does not match the file by email, ref or company. Link ' + vc.ref + ' (' + (vc.entity_name || '') + ') to ' + st.data.client.legal_name + '?')) { render(); return; }

@@ -39,7 +39,7 @@
     var me = st.me, c = me && me.client;
     var name = c ? (c.display_name || c.legal_name) : '';
     var initials = name.split(/\s+/).map(function (w) { return w[0]; }).join('').slice(0, 2).toUpperCase();
-    var tabs = me ? [['overview', 'Overview'], ['oems', 'OEM choices']].concat(me.questionnaire ? [['questionnaire', 'Questionnaire', qOpenCount()], ['forms', 'OEM forms', formsToSign().length]] : [])
+    var tabs = me ? [['overview', 'Overview']].concat(me.questionnaire ? [['questionnaire', 'Questionnaire', qOpenCount()], ['oems', 'Manufacturers'], ['forms', 'Forms to sign', formsToSign().length]] : [['oems', 'Manufacturers']])
       .concat([['documents', 'Documents', needDocs()], ['authorize', 'Authorize'], ['activity', 'Activity']])
       .concat(me.member.role === 'owner' ? [['team', 'Team']] : []) : [];
     return (DEMO ? '<div class="sample-bar"><b>Sample data.</b> A fictional client with placeholder OEM requirements. Nothing here is sent anywhere. <a href="#" data-a="reset">Reset demo</a></div>' : '') +
@@ -92,7 +92,7 @@
     if (vetOk) return [t, 'Approved by our compliance desk.', true, 'overview'];
     if (fv === 'declined' || (v && ['declined', 'on_hold'].indexOf(v.status) >= 0)) return [t, 'Our compliance desk will contact you about your file.', false, 'overview'];
     if (v && v.status === 'info_requested') return [t, 'Our compliance desk needs a little more from you. We will email you what is needed.', false, 'overview'];
-    if (qOpen) return [t, 'Starts when your questionnaire is complete. Nothing goes to any manufacturer until our desk approves your file.', false, 'overview'];
+    if (qOpen) return [t, 'Starts when you submit your file. Nothing goes to any manufacturer until our desk approves your file.', false, 'overview'];
     return [t, 'Your questionnaire is complete and our compliance desk is reviewing it. You can keep going with your forms and documents.', false, 'overview'];
   }
   function overview() {
@@ -100,14 +100,15 @@
     var vetOk = me.client.file_vetting === 'approved' || (me.vetting && ['approved', 'conditional'].indexOf(me.vetting.status) >= 0);
     var missing = needDocs();
     var qOpen = qOpenCount(), toSign = formsToSign().length, waitSite = myForms().filter(function (f) { return f.status === 'waiting_site'; }).length;
+    var sub = me.file && me.file.submitted_at, qDone = qOpen === 0 && !!sub;
     var steps = [
-      ['Choose the OEMs you are open to', open.length ? open.length + ' open, ' + me.oems.filter(function (o) { return prefOf(o.id) === 'excluded'; }).length + ' excluded.' : 'None chosen yet.', open.length > 0 || me.client.open_to_new_oems, 'oems']]
+      ['Enter your company basics and choose your manufacturers', open.length ? 'Working with ' + open.map(function (o) { return o.name; }).join(', ') + '.' : 'Start with your company basics, then pick the manufacturers you are open to.', open.length > 0, me.questionnaire ? 'questionnaire' : 'oems']]
       .concat(me.questionnaire ? [
-      ['Answer the compliance questionnaire once', qOpen ? qOpen + ' question' + (qOpen > 1 ? 's' : '') + ' still open. One form covers our buyer vetting and every OEM you chose.' : 'Every question is answered.', qOpen === 0, 'questionnaire'],
-      vetStep(me, vetOk, qOpen),
-      ['Sign each OEM\'s own forms', toSign ? toSign + ' form' + (toSign > 1 ? 's' : '') + ' pre-filled and ready for your signature.' + (waitSite ? ' ' + waitSite + ' waiting on your data center.' : '') : (waitSite ? waitSite + ' waiting on your data center\'s signer.' : 'All signed.'), toSign === 0 && waitSite === 0, 'forms']] : [])
+      ['Answer their questions and submit your file', qOpen ? qOpen + ' item' + (qOpen > 1 ? 's' : '') + ' still needed. You can fill them in any order.' : sub ? 'Submitted ' + fmtDate(sub) + '.' : 'Every answer is in. Submit your file on the last page.', qDone, 'questionnaire'],
+      vetStep(me, vetOk, qDone ? 0 : 1),
+      ['Sign each manufacturer\'s forms', toSign ? toSign + ' form' + (toSign > 1 ? 's' : '') + ' pre-filled and ready for your signature.' + (waitSite ? ' ' + waitSite + ' waiting on your data center.' : '') : (waitSite ? waitSite + ' waiting on your data center\'s signer.' : 'All signed.'), toSign === 0 && waitSite === 0, 'forms']] : [])
       .concat([
-      ['Upload the documents those OEMs need', missing ? missing + ' still needed or out of date.' : 'Everything your open OEMs need is on file.', missing === 0 && open.length > 0, 'documents'],
+      ['Upload the documents those manufacturers need', missing ? missing + ' still needed or out of date.' : 'Everything your manufacturers need is on file.', missing === 0 && open.length > 0, 'documents'],
       ['Sign the release authorization', a ? 'Signed ' + fmtDate(a.signed_at) + ' by ' + a.signer_name + '. Valid until ' + fmtDate(a.valid_until) + '.' : 'Not signed yet. We share nothing until you sign.', !!a, 'authorize']
     ]).concat(me.questionnaire ? [] : [vetStep(me, vetOk, 1)]);
     var done = steps.filter(function (s) { return s[2]; }).length, pct = Math.round(done / steps.length * 100);
@@ -182,16 +183,15 @@
   function oems() {
     var me = st.me, ro = !canSign();
     var kinds = { oem: 'Manufacturers', distributor: 'Distributors', integrator: 'Integrators', partner: 'Authorized partners' };
-    return '<section class="card"><div class="spread"><div><div class="kicker">Your choice, always</div><h2>Which OEMs are you open to?</h2><p class="sub">We only ever share your file with OEMs you mark open and include in your signed authorization. An exclusion always wins and stops anything not yet sent.</p></div>' +
-      '<label class="choice" style="max-width:360px;margin:0"><input type="checkbox" data-a="newoems"' + (me.client.open_to_new_oems ? ' checked' : '') + (ro ? ' disabled' : '') + '><span><b>Include OEMs we add later</b><span class="d">Only if your authorization covers all open OEMs. You can exclude any of them.</span></span></label></div>' +
-      (ro ? '<p class="counsel">Only an owner or authorized signer on your file can change OEM choices.</p>' : '') +
+    return '<section class="card"><div class="spread"><div><div class="kicker">Your choice, always</div><h2>Which manufacturers are you open to?</h2><p class="sub">We only ask the questions the manufacturers you mark open need, and we only ever share your file with manufacturers you mark open and include in your signed authorization. An exclusion always wins and stops anything not yet sent.</p></div>' +
+      '<label class="choice" style="max-width:360px;margin:0"><input type="checkbox" data-a="newoems"' + (me.client.open_to_new_oems ? ' checked' : '') + (ro ? ' disabled' : '') + '><span><b>Include manufacturers we add later</b><span class="d">Only if your authorization covers all open manufacturers. You can exclude any of them.</span></span></label></div>' +
+      (ro ? '<p class="counsel">Only an owner or authorized signer on your file can change manufacturer choices.</p>' : '') +
       Object.keys(kinds).map(function (k) {
         var list = me.oems.filter(function (o) { return o.kind === k; }); if (!list.length) return '';
         return '<h4 class="kicker" style="margin:20px 0 10px">' + kinds[k] + '</h4><div class="oems">' + list.map(function (o) {
           var p = prefOf(o.id);
           return '<div class="oem ' + (p || '') + '"><div class="spread"><span class="name">' + esc(o.name) + '</span>' + (p === 'open' ? '<span class="pill ok">Open</span>' : p === 'excluded' ? '<span class="pill err">Excluded</span>' : '<span class="pill">No choice</span>') + '</div>' +
             '<div class="meta">' + esc((o.product_lines || []).join(' · ')) + (o.partner_of ? ' · ' + esc(o.partner_of) + ' partner' : '') + '</div>' +
-            '<div class="meta">Needs: ' + (o.required_docs.length ? esc(o.required_docs.map(docLabel).join(', ')) : 'company details only') + '</div>' +
             '<div class="seg" role="group" aria-label="Choice for ' + esc(o.name) + '"><button class="o" aria-pressed="' + (p === 'open') + '" data-pref="open" data-oem="' + esc(o.id) + '"' + (ro ? ' disabled' : '') + '>Open</button><button class="x" aria-pressed="' + (p === 'excluded') + '" data-pref="excluded" data-oem="' + esc(o.id) + '"' + (ro ? ' disabled' : '') + '>Exclude</button><button class="n" aria-pressed="' + (!p) + '" data-pref="clear" data-oem="' + esc(o.id) + '"' + (ro ? ' disabled' : '') + '>Undecided</button></div></div>';
         }).join('') + '</div>';
       }).join('') + '</section>';
@@ -271,14 +271,15 @@
     var p = st.me && st.me.questionnaire ? st.me.questionnaire.questions.filter(function (x) { return x.id === w.q; })[0] : null;
     if (p && !applies(p, a, (d || 0) + 1)) return false;
     var v = a[w.q]; if ('eq' in w) return v === w.eq; if ('ne' in w) return has(v) && v !== w.ne; return has(v); }
-  function myForms() { return (st.me.forms || []).filter(function (f) { return prefOf(f.oem_id) !== 'excluded' && (!isOurs(f) || oursNeeded(f)); }); }
+  // held: supply partner forms wait until our desk has shopped the requirement and opens them.
+  function myForms() { return (st.me.forms || []).filter(function (f) { return !f.held && prefOf(f.oem_id) !== 'excluded' && (!isOurs(f) || oursNeeded(f)); }); }
   // A company document we prepare is needed only when an OEM the client is open to (every OEM, if none is chosen yet)
   // requires its document type, or, for the credit application and trade references, once the client applies for credit
   // terms in the optional last step (Dec 15 2026: "the main stuff should only be the OEM docs").
   function oursNeeded(f) {
     if (f.when) return applies({ when: f.when }, ans());
-    var any = st.me.oems.some(function (o) { return prefOf(o.id) === 'open'; }), req = {};
-    st.me.oems.forEach(function (o) { if (!any || prefOf(o.id) === 'open') (o.required_docs || []).forEach(function (k) { req[k] = 1; }); });
+    var req = {};
+    st.me.oems.forEach(function (o) { if (prefOf(o.id) === 'open') (o.required_docs || []).forEach(function (k) { req[k] = 1; }); });
     return !!req[f.doc_key];
   }
   function ourFormFor(docKey) { return (st.me.forms || []).filter(function (f) { return isOurs(f) && f.doc_key === docKey; })[0] || null; }
@@ -286,16 +287,17 @@
   // Our company documents (group "file": ownership, board, trade references, credit application) belong to no OEM.
   function isOurs(f) { return f.group === 'file'; }
   function isSupply(f) { return !isOurs(f) && (f.group === 'supply' || f.oem_id == null); }
-  function wantedForms() {   // forms for OEMs the client is open to (all OEMs, if none chosen yet), plus supply partner forms and our company documents
-    var all = myForms(), open = all.filter(function (f) { return f.oem_id != null && prefOf(f.oem_id) === 'open'; });
-    return open.length ? open.concat(all.filter(function (f) { return f.oem_id == null; })) : all;
-  }
-  function neededQs() {   // questions used by a form of an OEM the client is open to (all, if none chosen yet)
-    var keys = { vetting: 1, credit_terms: 1 }; wantedForms().forEach(function (f) { keys[f.key] = 1; });   // our buyer vetting questions and the optional credit terms question are always asked
+  // Dec 15 2026, Amanda: basic KYC first, then the manufacturers, "and then from there you'll be able to know which
+  // questions they need to answer next. Only ask those." Nothing is asked for a manufacturer that is not picked.
+  function wantedForms() { return myForms().filter(function (f) { return f.oem_id == null || prefOf(f.oem_id) === 'open'; }); }
+  function isBasic(q) { return q.stage === 'basic' || q.used_by.indexOf('basic') >= 0; }
+  function neededQs() {   // basic KYC, our buyer vetting, the optional credit terms step, and what the picked manufacturers' forms use
+    var keys = { basic: 1, vetting: 1, credit_terms: 1 }; wantedForms().forEach(function (f) { keys[f.key] = 1; });
     return st.me.questionnaire.questions.filter(function (q) { return q.used_by.some(function (k) { return keys[k]; }); });
   }
-  function qOpenCount() { if (!st.me || !st.me.questionnaire) return 0; var a = ans(); return neededQs().filter(function (q) { return q.required && applies(q, a) && !has(a[q.id]); }).length; }
-  function formOem(key) { if (key === 'vetting') return 'Our compliance review'; var f = (st.me.forms || []).filter(function (x) { return x.key === key; })[0]; return !f ? '' : isOurs(f) ? 'Your company documents' : isSupply(f) ? 'Supply partners' : oemName(f.oem_id); }
+  function picked() { return st.me.oems.some(function (o) { return prefOf(o.id) === 'open'; }); }
+  function missingQs() { var a = ans(); return neededQs().filter(function (q) { return q.required && applies(q, a) && !has(a[q.id]); }); }
+  function qOpenCount() { if (!st.me || !st.me.questionnaire) return 0; return missingQs().length + (picked() ? 0 : 1); }
   function flagged(q, v) { var f = q.flag; if (!f || !has(v)) return false; if ('eq' in f) return v === f.eq; if ('ne' in f) return v !== f.ne; return false; }
   function input(q, v, ro) {
     var id = 'q_' + q.id.replace(/\W/g, '_'), dis = ro ? ' disabled' : '', dq = ' data-q="' + esc(q.id) + '"';
@@ -316,33 +318,96 @@
     var typ = { url: 'url', email: 'email', phone: 'tel', number: 'number' }[q.type] || 'text';
     return '<input id="' + id + '" type="' + typ + '"' + dq + ' value="' + esc(v == null ? '' : v) + '"' + dis + '>';
   }
+  // ---------- questionnaire: one page at a time, Next on every page ----------
+  // Blank answers never stop the client moving on; only Submit needs everything (Dec 15 2026).
+  function qPages() {
+    var Qn = st.me.questionnaire, a = ans(), need = neededQs();
+    var pages = [{ key: 'basic', title: 'Company basics', intro: 'The details every manufacturer asks for. You enter them once.', qs: need.filter(function (q) { return isBasic(q) && applies(q, a); }) },
+      { key: 'makers', title: 'Manufacturers' }];
+    Qn.sections.forEach(function (sx) {
+      var qs = need.filter(function (q) { return !isBasic(q) && q.section === sx.key && applies(q, a); });
+      if (qs.length) pages.push({ key: sx.key, title: sx.title, intro: sx.intro, qs: qs });
+    });
+    pages.push({ key: 'review', title: 'Review and submit' });
+    return pages;
+  }
+  function pageMissing(pg, a) { return pg.key === 'makers' ? (picked() ? 0 : 1) : (pg.qs || []).filter(function (q) { return q.required && !has(a[q.id]); }).length; }
+  function startPage(pages, a) {
+    if (!picked()) return pageMissing(pages[0], a) ? 'basic' : 'makers';
+    var p = pages.filter(function (x) { return x.key !== 'review' && pageMissing(x, a); })[0];
+    return p ? p.key : 'review';
+  }
+  function makersPage(ro) {
+    var P = st.picks || (st.picks = {});
+    st.me.oems.forEach(function (o) { if (!(o.id in P)) P[o.id] = prefOf(o.id) === 'open'; });
+    return '<p class="sub">Choose every manufacturer you are open to working with. We then ask only the questions their forms need, and fill those forms in for you to sign. You can change this at any time.</p>' +
+      (ro ? '<p class="small muted">Only an owner or authorized signer on your file can choose manufacturers.</p>' : '') +
+      '<div class="makers">' + st.me.oems.map(function (o) {
+        var on = !!P[o.id];
+        return '<button type="button" class="maker" data-pick="' + esc(o.id) + '" aria-pressed="' + on + '"' + (ro ? ' disabled' : '') + '><span class="tick">' + (on ? '✓' : '') + '</span>' +
+          '<span><span class="name">' + esc(o.name) + '</span>' + ((o.product_lines || []).length ? '<span class="meta">' + esc(o.product_lines.join(' · ')) + '</span>' : '') + '</span></button>';
+      }).join('') + '</div>' +
+      (ro ? '' : '<div class="row small" style="margin-top:10px"><button class="btn sm ghost" data-a="pickall">Select all</button><button class="btn sm ghost" data-a="picknone">Clear</button></div>');
+  }
+  function reviewPage(pages, a, ro) {
+    var miss = [], f = st.me.file || {};
+    pages.forEach(function (pg) {
+      if (pg.key === 'makers' && !picked()) miss.push({ page: pg, label: 'Choose at least one manufacturer' });
+      (pg.qs || []).forEach(function (q) { if (q.required && !has(a[q.id])) miss.push({ page: pg, q: q, label: q.label }); });
+    });
+    var head = f.submitted_at ? '<div class="qdone">Submitted ' + fmtTime(f.submitted_at) + '. Our desk is reviewing your file, and you can still update any answer.</div>' : '';
+    return head + (miss.length ? '<p class="sub"><b>' + miss.length + ' item' + (miss.length > 1 ? 's are' : ' is') + ' still needed</b> before you can submit. Everything else is saved.</p><ul class="misslist">' + miss.map(function (m) {
+        return '<li><span><span class="small muted">' + esc(m.page.title) + '</span><br>' + esc(m.label) + '</span><button class="btn sm ghost" data-a="qgo" data-p="' + esc(m.page.key) + '"' + (m.q ? ' data-q="' + esc(m.q.id) + '"' : '') + '>Go to it</button></li>';
+      }).join('') + '</ul>'
+      : '<p class="sub">Every required answer is in. Submit your file and our desk takes it from here. We fill in each manufacturer\'s forms from your answers for you to review and sign.</p>') +
+      (ro ? '' : '<div class="row" style="margin-top:14px"><button class="btn gold" data-a="qsubmit"' + (miss.length ? ' aria-disabled="true"' : '') + '>' + (f.submitted_at ? 'Submit compliance file again' : 'Submit compliance file') + '</button></div>');
+  }
   function questionnaire() {
-    var me = st.me, Qn = me.questionnaire, a = ans(), ro = me.member.role === 'viewer';
-    var need = neededQs(), needIds = {}; need.forEach(function (q) { needIds[q.id] = 1; });
-    var secs = Qn.sections.filter(function (s) { return need.some(function (q) { return q.section === s.key && applies(q, a); }); });
-    if (!st.qsec || !secs.some(function (s) { return s.key === st.qsec; })) st.qsec = secs[0] && secs[0].key;
-    var req = need.filter(function (q) { return q.required && applies(q, a); }), done = req.filter(function (q) { return has(a[q.id]); }).length;
-    var pct = req.length ? Math.round(done / req.length * 100) : 100, dirty = Object.keys(st.qdraft).length;
-    var sec = Qn.sections.filter(function (s) { return s.key === st.qsec; })[0];
-    var qs = need.filter(function (q) { return q.section === st.qsec && applies(q, a); });
-    return '<section class="card"><div class="spread"><div><div class="kicker">One compliance questionnaire</div><h2>Answer once. We fill in each OEM\'s own form.</h2>' +
-      '<p class="sub">This is the only form you fill in. It holds our own buyer vetting and the questions Dell, Lenovo, Supermicro, Aivres, Giga Computing and PNY ask on their own forms, and the due diligence our supply partners ask for, merged so you answer each one once. Any company document an OEM needs, such as your ownership structure, we prepare from these answers for you to sign. The last step, credit terms, is optional. Our desk reviews your file when every required answer is in. We only show what the OEMs you are open to need. Change an answer later and any form that used it comes back to you to sign again.</p></div>' +
-      '<div class="qprog"><b>' + pct + '%</b><span>' + done + ' of ' + req.length + ' required answered</span><div class="bar"><i style="width:' + pct + '%"></i></div></div></div></section>' +
-      '<div class="qwrap"><nav class="qnav">' + secs.map(function (s) {
-        var sq = need.filter(function (q) { return q.section === s.key && q.required && applies(q, a); }), sd = sq.filter(function (q) { return has(a[q.id]); }).length;
-        return '<button data-qsec="' + esc(s.key) + '" aria-selected="' + (s.key === st.qsec) + '"><span>' + esc(s.title) + '</span><span class="pill ' + (sd === sq.length ? 'ok' : '') + '">' + sd + '/' + sq.length + '</span></button>';
-      }).join('') + '</nav><section class="card qsec"><h3>' + esc(sec ? sec.title : '') + '</h3>' + (sec && sec.intro ? '<p class="sub">' + esc(sec.intro) + '</p>' : '') +
-      qs.map(function (q) {
-        var v = a[q.id], oemsUsing = {}; q.used_by.forEach(function (k) { var n = formOem(k); if (n) oemsUsing[n] = 1; });
-        return '<div class="qitem' + (q.required && !has(v) ? ' open' : '') + '"><label class="ql" for="q_' + esc(q.id.replace(/\W/g, '_')) + '">' + esc(q.label) + (q.required ? '' : ' <span class="muted small">(if it applies)</span>') + '</label>' +
+    var me = st.me, a = ans(), ro = me.member.role === 'viewer', pages = qPages();
+    if (!st.qpage || !pages.some(function (x) { return x.key === st.qpage; })) st.qpage = startPage(pages, a);
+    var i = pages.findIndex(function (x) { return x.key === st.qpage; }), pg = pages[i];
+    var req = missingQs(), need = neededQs().filter(function (q) { return q.required && applies(q, a); });
+    var done = need.length - req.length, total = need.length + 1, okN = done + (picked() ? 1 : 0), pct = Math.round(okN / total * 100), dirty = Object.keys(st.qdraft).length;
+    var body = pg.key === 'makers' ? makersPage(!canSign()) : pg.key === 'review' ? reviewPage(pages, a, ro) :
+      (pg.intro ? '<p class="sub">' + esc(pg.intro) + '</p>' : '') + pg.qs.map(function (q) {
+        var v = a[q.id], miss = q.required && !has(v);
+        return '<div class="qitem' + (miss ? ' open' : '') + (miss && st.showMiss ? ' miss' : '') + '" id="qi_' + esc(q.id.replace(/\W/g, '_')) + '"><label class="ql" for="q_' + esc(q.id.replace(/\W/g, '_')) + '">' + esc(q.label) + (q.required ? '' : ' <span class="muted small">(if it applies)</span>') + '</label>' +
           (q.help ? '<div class="small muted">' + esc(q.help) + '</div>' : '') + input(q, v, ro) +
-          (flagged(q, v) ? '<div class="qflag">Our desk will go over this answer with you before any OEM sees it.</div>' : '') +
-          '<div class="used">Used by ' + Object.keys(oemsUsing).map(function (n) { return '<span class="tag">' + esc(n) + '</span>'; }).join('') + '</div></div>';
-      }).join('') +
-      (ro ? '<p class="small muted">You have view access, so answers are read-only.</p>' : '<div class="row" style="margin-top:14px"><button class="btn" data-a="qsave"' + (dirty ? '' : ' disabled') + '>Save answers</button>' +
-        (dirty ? '' : '<button class="btn ghost" data-a="qlater">Email me a link to finish later</button>') +
-        (dirty ? '<button class="btn ghost" data-a="qundo">Undo changes</button><span class="small muted">' + dirty + ' unsaved</span>' : '<span class="small muted">' + (me.intake.updated_at ? 'Saved ' + fmtTime(me.intake.updated_at) : '') + '</span>') + '</div>') +
+          (flagged(q, v) ? '<div class="qflag">Our desk will go over this answer with you before any manufacturer sees it.</div>' : '') + '</div>';
+      }).join('');
+    var next = pages[i + 1];
+    return '<section class="card"><div class="spread"><div><div class="kicker">Your compliance file</div><h2>Answer once. We fill in each manufacturer\'s forms.</h2>' +
+      '<p class="sub">Start with your company basics, then choose the manufacturers you are open to. We only ask what those manufacturers need, and we turn your answers into their forms so you only review and sign. You can skip anything and come back to it; everything just needs to be in before you submit.</p></div>' +
+      '<div class="qprog"><b>' + pct + '%</b><span>' + okN + ' of ' + total + ' required done</span><div class="bar"><i style="width:' + pct + '%"></i></div></div></div></section>' +
+      '<div class="qwrap"><nav class="qnav" aria-label="Questionnaire pages">' + pages.map(function (x, n) {
+        var m = x.key === 'review' ? 0 : pageMissing(x, a);
+        return '<button data-qpage="' + esc(x.key) + '" aria-selected="' + (x.key === st.qpage) + '"><span>' + (n + 1) + '. ' + esc(x.title) + '</span>' + (x.key === 'review' ? '' : '<span class="pill ' + (m ? '' : 'ok') + '">' + (m ? m + ' left' : '✓') + '</span>') + '</button>';
+      }).join('') + '</nav><section class="card qsec"><div class="kicker">Step ' + (i + 1) + ' of ' + pages.length + '</div><h3>' + esc(pg.title) + '</h3>' + body +
+      (ro && pg.key !== 'makers' && pg.key !== 'review' ? '<p class="small muted">You have view access, so answers are read-only.</p>' : '') +
+      '<div class="qfoot">' + (i > 0 ? '<button class="btn ghost" data-a="qback">Back</button>' : '<span></span>') +
+      '<span class="small muted">' + (dirty ? dirty + ' unsaved, saved when you move on' : (me.intake && me.intake.updated_at ? 'Saved ' + fmtTime(me.intake.updated_at) : '')) + '</span>' +
+      (next ? '<button class="btn" data-a="qnext">' + (next.key === 'review' ? 'Next: review and submit' : 'Next') + '</button>' : '<button class="btn ghost" data-a="qlater">Email me a link to finish later</button>') + '</div>' +
       '</section></div>';
+  }
+  // Saves the unsaved answers and the manufacturer picks in the background, so moving between pages never waits on them.
+  function saveWork() {
+    var jobs = [], sent = st.qdraft, keys = Object.keys(sent);
+    if (keys.length && st.me.member.role !== 'viewer') jobs.push(api('intake/save', { answers: sent }).then(function (r) {
+      keys.forEach(function (k) { if (st.qdraft[k] === sent[k]) delete st.qdraft[k]; });
+      if (r.flagged && r.flagged.length) toast('Saved. ' + r.flagged.length + ' signed form' + (r.flagged.length > 1 ? 's need' : ' needs') + ' signing again.');
+    }));
+    var P = st.picks, picks = {}, n = 0;
+    if (P && canSign()) Object.keys(P).forEach(function (id) { var cur = prefOf(id); if (P[id] && cur !== 'open') { picks[id] = 'open'; n++; } else if (!P[id] && cur === 'open') { picks[id] = 'clear'; n++; } });
+    if (n) {
+      st.me.prefs = (st.me.prefs || []).filter(function (x) { return !picks[x.oem_id]; }).concat(Object.keys(picks).filter(function (id) { return picks[id] === 'open'; }).map(function (id) { return { oem_id: id, choice: 'open' }; }));
+      jobs.push(api('prefs', { picks: picks }));
+    }
+    if (!jobs.length) return Promise.resolve();
+    return Promise.all(jobs).then(function () { return refresh(); }).catch(function (x) { toast(x.message, true); });
+  }
+  function goPage(key, qid) {
+    st.qpage = key; saveWork(); render(); window.scrollTo(0, 0);
+    if (qid) setTimeout(function () { var el = document.getElementById('qi_' + qid.replace(/\W/g, '_')); if (el) { el.scrollIntoView({ block: 'center' }); var f = el.querySelector('input,select,textarea'); if (f) f.focus(); } }, 30);
   }
 
   function markDirty() { var b = root.querySelector('[data-a="qsave"]'); if (b) b.disabled = false; }
@@ -350,7 +415,7 @@
   // ---------- OEM forms ----------
   function forms() {
     var me = st.me, byOem = {}, order = [], supply = [], ours = [];
-    (me.forms || []).forEach(function (f) { if (isOurs(f)) { if (oursNeeded(f)) ours.push(f); return; } if (isSupply(f)) { supply.push(f); return; } if (!byOem[f.oem_id]) { byOem[f.oem_id] = []; order.push(f.oem_id); } byOem[f.oem_id].push(f); });
+    (me.forms || []).forEach(function (f) { if (f.held) return; if (isOurs(f)) { if (oursNeeded(f)) ours.push(f); return; } if (isSupply(f)) { supply.push(f); return; } if (!byOem[f.oem_id]) { byOem[f.oem_id] = []; order.push(f.oem_id); } byOem[f.oem_id].push(f); });
     order.sort(function (x, y) { var r = { open: 0, null: 1, excluded: 2 }; return r[prefOf(x)] - r[prefOf(y)]; });
     function typeOf(f) { return me.doc_types.filter(function (x) { return x.form === f.key; })[0] || null; }
     function docOf(f) { var t = typeOf(f); return t ? currentDoc(t.key) : null; }
@@ -419,10 +484,15 @@
   }
   function A() { return st.auth; }
   root.addEventListener('click', function (e) {
-    var t = e.target.closest('[data-tab],[data-a],[data-pref],[data-qsec]'); if (!t) return;
-    if (t.dataset.qsec) { st.qsec = t.dataset.qsec; render(); return; }
-    if (t.dataset.tab) { st.tab = t.dataset.tab; if (st.tab !== 'authorize') st.auth.step = 0; render(); window.scrollTo(0, 0); if (st.tab === 'forms' && !DEMO) refresh().catch(function () {}); return; }
-    if (t.dataset.pref) return act(api('prefs', { oem_id: t.dataset.oem, choice: t.dataset.pref }), t.dataset.pref === 'excluded' ? 'Excluded. Nothing goes to this OEM.' : 'Saved.');
+    var t = e.target.closest('[data-tab],[data-a],[data-pref],[data-qpage],[data-pick]'); if (!t) return;
+    if (t.dataset.qpage) return goPage(t.dataset.qpage);
+    if (t.dataset.pick) { if (t.disabled) return; st.picks = st.picks || {}; st.picks[t.dataset.pick] = !st.picks[t.dataset.pick]; render(); return; }
+    if (t.dataset.tab) { if (st.tab === 'questionnaire') saveWork(); st.tab = t.dataset.tab; st.picks = null; if (st.tab !== 'authorize') st.auth.step = 0; render(); window.scrollTo(0, 0); if (st.tab === 'forms' && !DEMO) refresh().catch(function () {}); return; }
+    if (t.dataset.pref) {   // shown at once; saved in the background
+      var oid = t.dataset.oem, ch = t.dataset.pref;
+      st.me.prefs = (st.me.prefs || []).filter(function (x) { return x.oem_id !== oid; }).concat(ch === 'clear' ? [] : [{ oem_id: oid, choice: ch }]); render();
+      return api('prefs', { oem_id: oid, choice: ch }).then(function () { if (ch === 'excluded') toast('Excluded. Nothing goes to this manufacturer.'); return refresh(); }).catch(function (x) { toast(x.message, true); refresh(); });
+    }
     var a = t.dataset.a; e.preventDefault();
     if (a === 'reset') { window.HubDemo.reset(); st.auth = { step: 0, scope: 'selected', oems: [], cats: [], purpose: '', title: '', sig: '', code: '', sent: false }; refresh(); }
     if (a === 'code') { st.email = (document.getElementById('em').value || '').trim().toLowerCase(); if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(st.email)) return toast('Enter a valid email address.', true); api('auth/start', { email: st.email }).then(function () { st.codeSent = true; render(); }).catch(function (x) { toast(x.message, true); }); }
@@ -445,11 +515,18 @@
     if (a === 'signout') api('auth/signout').finally(function () { store.del(SKEY); clearWork(); st.codeSent = false; st.tab = 'overview'; render(); });
     if (a === 'newauth') { st.auth.step = 1; render(); }
     if (a === 'qlater') return api('link/email').then(function (r) { toast(r.emailed ? 'Sent. Check your inbox for a one-click link back to your file.' : (r.note || 'Check your inbox.')); }).catch(function (x) { toast(x.message, true); });
-    if (a === 'qsave') return api('intake/save', { answers: st.qdraft }).then(function (r) { st.qdraft = {}; toast((r.flagged && r.flagged.length ? 'Saved. ' + r.flagged.length + ' signed form' + (r.flagged.length > 1 ? 's need' : ' needs') + ' signing again.' : 'Saved.') +
-      (r.emailed === 'submitted' ? ' Questionnaire complete. We emailed you what happens next.' : r.emailed === 'resume' ? ' We emailed you a link back to your file.' : '')); return refresh(); }).catch(function (x) { toast(x.message, true); });
-    if (a === 'qundo') { st.qdraft = {}; render(); }
+    if (a === 'qnext' || a === 'qback') { var pgs = qPages(), ix = pgs.findIndex(function (x) { return x.key === st.qpage; }), to = pgs[ix + (a === 'qnext' ? 1 : -1)]; if (to) goPage(to.key); return; }
+    if (a === 'qgo') { st.showMiss = true; return goPage(t.dataset.p, t.dataset.q); }
+    if (a === 'pickall' || a === 'picknone') { st.picks = {}; st.me.oems.forEach(function (o) { st.picks[o.id] = a === 'pickall'; }); render(); return; }
+    if (a === 'qsubmit') {
+      if (qOpenCount()) { st.showMiss = true; render(); return toast('A few items are still needed. They are listed here, and highlighted on each page.', true); }
+      return saveWork().then(function () { return api('intake/submit'); }).then(function (r) {
+        if (!r.complete) { st.showMiss = true; toast('A few items are still needed. They are listed here.', true); return refresh(); }
+        st.showMiss = false; toast('Submitted. Thank you. We emailed you what happens next.'); return refresh();
+      }).catch(function (x) { toast(x.message, true); });
+    }
     if (a === 'ownadd' || a === 'ownrm') { var qa = ans(), list = (qa[t.dataset.own] || []).map(function (r) { return { name: r.name, pct: r.pct, country: r.country }; }); if (a === 'ownadd') list.push({ name: '', pct: '', country: '' }); else list.splice(+t.dataset.i, 1); st.qdraft[t.dataset.own] = list; render(); }
-    if (a === 'goq') { var q1 = st.me.questionnaire.questions.filter(function (q) { return q.id === t.dataset.q1; })[0]; st.tab = 'questionnaire'; if (q1) st.qsec = q1.section; render(); window.scrollTo(0, 0); }
+    if (a === 'goq') { st.tab = 'questionnaire'; var pg1 = qPages().filter(function (x) { return (x.qs || []).some(function (q) { return q.id === t.dataset.q1; }); })[0]; return goPage(pg1 ? pg1.key : startPage(qPages(), ans()), t.dataset.q1); }
     if (a === 'fsign') { st.signing = { key: t.dataset.f, sig: '', title: '', read: false, sent: false }; render(); }
     if (a === 'fcancel') { st.signing = null; render(); }
     if (a === 'fcode') { var sg = st.signing; sg.sig = document.getElementById('fsig').value.trim(); sg.title = document.getElementById('fttl').value.trim(); sg.read = document.getElementById('fread').checked;

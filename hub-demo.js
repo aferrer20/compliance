@@ -226,7 +226,8 @@
         releases: S.releases.filter(function (r) { return r.status === 'released' || r.status === 'acknowledged'; }),
         audit: S.audit.slice(0, 40),
         questionnaire: Q ? { version: Q.version, sections: Q.sections, questions: Q.questions } : null, intake: S.intake, forms: formRows(),
-        review_note: REVIEW_NOTE, journey: journey(), updates: (S.updates || []).slice().reverse() }));
+        review_note: REVIEW_NOTE, journey: journey(), file: { submitted_at: S.submitted_at || null }, updates: (S.updates || []).slice().reverse() }));
+      case 'intake/submit': S.submitted_at = new Date().toISOString(); log(who, 'client', 'Submitted the compliance file'); save(); return { ok: true, complete: true };
       case 'link/email': log(who, 'client', 'Asked for a link to finish later'); return { ok: true, emailed: true };
       case 'intake/save': {
         if (S.member.role === 'viewer') fail('Viewers cannot change answers.');
@@ -254,6 +255,7 @@
         log(who, 'client', 'Signed ' + f.title); save(); return { ok: true };
       }
       case 'prefs':
+        if (body.picks && typeof body.picks === 'object') { Object.keys(body.picks).forEach(function (id) { var o2 = oemById(id); if (!o2) return; if (body.picks[id] === 'clear') delete S.prefs[id]; else S.prefs[id] = body.picks[id]; }); log(who, 'client', 'Chose manufacturers'); break; }
         if (typeof body.open_to_new_oems === 'boolean') { S.client.open_to_new_oems = body.open_to_new_oems; log(who, 'client', body.open_to_new_oems ? 'Opened to new OEMs added later' : 'Closed to new OEMs added later'); break; }
         var o = oemById(body.oem_id); if (!o) fail('Which OEM?');
         if (body.choice === 'clear') { delete S.prefs[o.id]; log(who, 'client', 'Cleared choice for ' + o.name); }
