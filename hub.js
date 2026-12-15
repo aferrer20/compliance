@@ -86,40 +86,38 @@
     var req = {}; st.me.oems.forEach(function (o) { if (prefOf(o.id) === 'open') o.required_docs.forEach(function (k) { req[k] = 1; }); });
     return Object.keys(req).filter(function (k) { if (isFormDoc(k) || WE_PREP[k]) return false; var x = currentDoc(k); return !x || x.status === 'rejected' || (x.expires_on && daysTo(x.expires_on) < 0); }).length;
   }
-  // Step 1: the GPU buyer vetting. Until one is on file the buyer files it here; after that it is our desk's step.
-  function vetUrl() { var me = st.me; return 'buyer-vetting.html?e=' + encodeURIComponent(me.member.email || '') + '&c=' + encodeURIComponent(me.client.legal_name || '') + '&ref=' + encodeURIComponent(me.client.ref || ''); }
-  function vetStep(me, vetOk) {
-    var t = 'Company profile and buyer vetting', v = me.vetting, got = me.vetting_received;
-    if (vetOk) return [t, 'Approved' + (v.approval_expires ? '. Re-vetting due ' + fmtDate(v.approval_expires) + '.' : '.'), true, 'overview'];
-    if (v && ['declined', 'on_hold'].indexOf(v.status) >= 0) return [t, 'Our compliance desk will contact you about your vetting.', false, 'overview'];
+  // Our desk's review of the completed questionnaire is the buyer vetting (Dec 15 2026). One form for the buyer; this step is ours.
+  function vetStep(me, vetOk, qOpen) {
+    var t = 'Our desk reviews your completed file', fv = me.client.file_vetting, v = me.vetting;
+    if (vetOk) return [t, 'Approved by our compliance desk.', true, 'overview'];
+    if (fv === 'declined' || (v && ['declined', 'on_hold'].indexOf(v.status) >= 0)) return [t, 'Our compliance desk will contact you about your file.', false, 'overview'];
     if (v && v.status === 'info_requested') return [t, 'Our compliance desk needs a little more from you. We will email you what is needed.', false, 'overview'];
-    if (v || got) return [t, 'Received. Our compliance desk is reviewing it.', false, 'overview'];
-    if (DEMO) return [t, 'Under review by our compliance desk.', false, 'overview'];
-    return [t, 'Not submitted yet. Submit your compliance file once so our desk can screen your company. Nothing goes to any manufacturer until it is approved. Already submitted it? Our desk links it to your file once it arrives.', false, 'vetting'];
+    if (qOpen) return [t, 'Starts when your questionnaire is complete. Nothing goes to any manufacturer until our desk approves your file.', false, 'overview'];
+    return [t, 'Your questionnaire is complete and our compliance desk is reviewing it. You can keep going with your forms and documents.', false, 'overview'];
   }
   function overview() {
     var me = st.me, a = activeAuth(), open = me.oems.filter(function (o) { return prefOf(o.id) === 'open'; });
-    var vetOk = me.vetting && ['approved', 'conditional'].indexOf(me.vetting.status) >= 0;
+    var vetOk = me.client.file_vetting === 'approved' || (me.vetting && ['approved', 'conditional'].indexOf(me.vetting.status) >= 0);
     var missing = needDocs();
     var qOpen = qOpenCount(), toSign = formsToSign().length, waitSite = myForms().filter(function (f) { return f.status === 'waiting_site'; }).length;
     var steps = [
-      vetStep(me, vetOk),
       ['Choose the OEMs you are open to', open.length ? open.length + ' open, ' + me.oems.filter(function (o) { return prefOf(o.id) === 'excluded'; }).length + ' excluded.' : 'None chosen yet.', open.length > 0 || me.client.open_to_new_oems, 'oems']]
       .concat(me.questionnaire ? [
-      ['Answer the OEM questionnaire once', qOpen ? qOpen + ' question' + (qOpen > 1 ? 's' : '') + ' still open for the OEMs you chose.' : 'Every question your OEMs ask is answered.', qOpen === 0, 'questionnaire'],
+      ['Answer the compliance questionnaire once', qOpen ? qOpen + ' question' + (qOpen > 1 ? 's' : '') + ' still open. One form covers our buyer vetting and every OEM you chose.' : 'Every question is answered.', qOpen === 0, 'questionnaire'],
+      vetStep(me, vetOk, qOpen),
       ['Sign each OEM\'s own forms', toSign ? toSign + ' form' + (toSign > 1 ? 's' : '') + ' pre-filled and ready for your signature.' + (waitSite ? ' ' + waitSite + ' waiting on your data center.' : '') : (waitSite ? waitSite + ' waiting on your data center\'s signer.' : 'All signed.'), toSign === 0 && waitSite === 0, 'forms']] : [])
       .concat([
       ['Upload the documents those OEMs need', missing ? missing + ' still needed or out of date.' : 'Everything your open OEMs need is on file.', missing === 0 && open.length > 0, 'documents'],
       ['Sign the release authorization', a ? 'Signed ' + fmtDate(a.signed_at) + ' by ' + a.signer_name + '. Valid until ' + fmtDate(a.valid_until) + '.' : 'Not signed yet. We share nothing until you sign.', !!a, 'authorize']
-    ]);
+    ]).concat(me.questionnaire ? [] : [vetStep(me, vetOk, 1)]);
     var done = steps.filter(function (s) { return s[2]; }).length, pct = Math.round(done / steps.length * 100);
-    var firstOpen = steps.findIndex(function (s) { return !s[2] && s[3] !== 'overview'; });   // the dossier is our desk's step, not the client's
+    var firstOpen = steps.findIndex(function (s) { return !s[2] && s[3] !== 'overview'; });   // the desk review is our step, not the client's
     var expiring = me.documents.filter(function (x) { return x.status === 'verified' && x.expires_on && daysTo(x.expires_on) <= 30; });
     var rel = me.releases || [];
     var pend = { pending: 'Our compliance desk is reviewing your new file. You can keep going in the meantime: answer the questionnaire and sign your forms. Nothing is shared with any manufacturer until our desk approves your file and you sign the release authorization.', first_approved: 'Our compliance desk has given your file its first approval and the final approval is next. You can keep going in the meantime.' }[me.client.desk_approval];
     return (pend ? '<div class="note pend"><b>Desk review in progress.</b> ' + esc(pend) + '</div>' : '') + '<div class="grid g2"><section class="card"><div class="kicker">Readiness</div><h2>' + (pct === 100 ? 'Your file is ready to share' : 'Your file is ' + pct + '% ready') + '</h2>' +
       '<div class="ready" style="margin-top:12px"><div class="ring" style="--p:' + pct + '"><div><div><b>' + done + '/' + steps.length + '</b><br><span>steps</span></div></div></div><ul class="steps">' +
-      steps.map(function (s, i) { return '<li class="' + (s[2] ? 'done' : (i === firstOpen ? 'now' : '')) + '"><span class="ck">' + (s[2] ? '✓' : '') + '</span><div><div class="t">' + s[0] + '</div><div class="d">' + esc(s[1]) + (s[3] === 'vetting' ? ' <a href="' + esc(vetUrl()) + '" target="_blank" rel="noopener">Submit compliance file</a>' : '') + '</div></div></li>'; }).join('') +
+      steps.map(function (s, i) { return '<li class="' + (s[2] ? 'done' : (i === firstOpen ? 'now' : '')) + '"><span class="ck">' + (s[2] ? '✓' : '') + '</span><div><div class="t">' + s[0] + '</div><div class="d">' + esc(s[1]) + '</div></div></li>'; }).join('') +
       '</ul></div></section>' +
       '<section class="card"><div class="kicker">Where your file has gone</div><h2>' + (rel.length ? rel.length + ' release' + (rel.length > 1 ? 's' : '') : 'No releases yet') + '</h2><p class="sub">Every time we share your file with an OEM, it shows here with exactly what went.</p>' +
       (rel.length ? '<table class="t"><tr><th>OEM</th><th>Shared</th><th>When</th></tr>' + rel.slice(0, 5).map(function (r) { return '<tr><td><b>' + esc(oemName(r.oem_id)) + '</b><div class="small muted">' + esc(r.purpose || '') + '</div></td><td class="small">' + r.categories.map(catLabel).map(esc).join(', ') + '</td><td class="small">' + fmtDate(r.released_at) + (r.status === 'acknowledged' ? '<br><span class="pill ok">Received</span>' : '') + '</td></tr>'; }).join('') + '</table>' : '<p class="muted small">Nothing has been shared. ' + (a ? 'We will prepare a package when an OEM you are open to has stock that fits your order.' : 'Sign the authorization when you are ready.') + '</p>') +
@@ -127,7 +125,7 @@
       (expiring.length ? '<section class="card" style="margin-top:18px"><div class="kicker">Coming up</div><h3>Documents to renew</h3>' + expiring.map(function (x) { var n = daysTo(x.expires_on); return '<div class="spread small" style="padding:8px 0;border-top:1px solid var(--line-2)"><span>' + esc(docLabel(x.doc_key)) + '</span><span class="pill ' + (n < 0 ? 'err' : 'warn') + '">' + (n < 0 ? 'Expired ' + fmtDate(x.expires_on) : 'Expires ' + fmtDate(x.expires_on)) + '</span></div>'; }).join('') + '</section>' : '') +
       reviewCard() +
       '<section class="card" style="margin-top:18px"><div class="spread"><div><div class="kicker">Next step</div><h3>' + (firstOpen < 0 ? 'Nothing needed from you right now' : esc(steps[firstOpen][0])) + '</h3></div>' +
-      (firstOpen < 0 ? '' : steps[firstOpen][3] === 'vetting' ? '<a class="btn gold" href="' + esc(vetUrl()) + '" target="_blank" rel="noopener">Submit compliance file</a>' : '<button class="btn gold" data-tab="' + steps[firstOpen][3] + '">Continue</button>') + '</div></section>';
+      (firstOpen < 0 ? '' : '<button class="btn gold" data-tab="' + steps[firstOpen][3] + '">Continue</button>') + '</div></section>';
   }
 
   // ---------- the NVIDIA compliance review: where the file stands and every update we have sent ----------
@@ -277,11 +275,11 @@
     return open.length ? open.concat(all.filter(isSupply)) : all;
   }
   function neededQs() {   // questions used by a form of an OEM the client is open to (all, if none chosen yet)
-    var keys = {}; wantedForms().forEach(function (f) { keys[f.key] = 1; });
+    var keys = { vetting: 1 }; wantedForms().forEach(function (f) { keys[f.key] = 1; });   // our buyer vetting questions are always asked
     return st.me.questionnaire.questions.filter(function (q) { return q.used_by.some(function (k) { return keys[k]; }); });
   }
   function qOpenCount() { if (!st.me || !st.me.questionnaire) return 0; var a = ans(); return neededQs().filter(function (q) { return q.required && applies(q, a) && !has(a[q.id]); }).length; }
-  function formOem(key) { var f = (st.me.forms || []).filter(function (x) { return x.key === key; })[0]; return !f ? '' : isSupply(f) ? 'Supply partners' : oemName(f.oem_id); }
+  function formOem(key) { if (key === 'vetting') return 'Our compliance review'; var f = (st.me.forms || []).filter(function (x) { return x.key === key; })[0]; return !f ? '' : isSupply(f) ? 'Supply partners' : oemName(f.oem_id); }
   function flagged(q, v) { var f = q.flag; if (!f || !has(v)) return false; if ('eq' in f) return v === f.eq; if ('ne' in f) return v !== f.ne; return false; }
   function input(q, v, ro) {
     var id = 'q_' + q.id.replace(/\W/g, '_'), dis = ro ? ' disabled' : '', dq = ' data-q="' + esc(q.id) + '"';
@@ -311,8 +309,8 @@
     var pct = req.length ? Math.round(done / req.length * 100) : 100, dirty = Object.keys(st.qdraft).length;
     var sec = Qn.sections.filter(function (s) { return s.key === st.qsec; })[0];
     var qs = need.filter(function (q) { return q.section === st.qsec && applies(q, a); });
-    return '<section class="card"><div class="spread"><div><div class="kicker">One questionnaire for every OEM</div><h2>Answer once. We fill in each OEM\'s own form.</h2>' +
-      '<p class="sub">These are the questions Dell, Lenovo, Supermicro, Aivres, Giga Computing and PNY ask on their own forms, plus the due diligence our supply partners ask for, merged so you answer each one once. We only show what the OEMs you are open to need. Change an answer later and any form that used it comes back to you to sign again.</p></div>' +
+    return '<section class="card"><div class="spread"><div><div class="kicker">One compliance questionnaire</div><h2>Answer once. We fill in each OEM\'s own form.</h2>' +
+      '<p class="sub">This is the only form you fill in. It holds our own buyer vetting and the questions Dell, Lenovo, Supermicro, Aivres, Giga Computing and PNY ask on their own forms, plus the due diligence our supply partners ask for, merged so you answer each one once. Our desk reviews your file when every required answer is in. We only show what the OEMs you are open to need. Change an answer later and any form that used it comes back to you to sign again.</p></div>' +
       '<div class="qprog"><b>' + pct + '%</b><span>' + done + ' of ' + req.length + ' required answered</span><div class="bar"><i style="width:' + pct + '%"></i></div></div></div></section>' +
       '<div class="qwrap"><nav class="qnav">' + secs.map(function (s) {
         var sq = need.filter(function (q) { return q.section === s.key && q.required && applies(q, a); }), sd = sq.filter(function (q) { return has(a[q.id]); }).length;
