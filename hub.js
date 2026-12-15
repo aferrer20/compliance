@@ -227,8 +227,7 @@
       var scopeText = A.scope === 'all_open' ? 'Any OEM marked open' + (me.client.open_to_new_oems ? ', including OEMs added later' : '') + ' (currently ' + open.map(function (o) { return o.name; }).join(', ') + ')' : A.oems.map(oemName).join(', ');
       body = '<h2>Review what you are signing</h2><table class="t"><tr><td class="muted" style="width:160px">Client</td><td><b>' + esc(me.client.legal_name) + '</b></td></tr><tr><td class="muted">OEMs</td><td>' + esc(scopeText) + '</td></tr>' +
         '<tr><td class="muted">Information</td><td>' + A.cats.map(catLabel).map(esc).join(', ') + '</td></tr><tr><td class="muted">Purpose</td><td>' + esc(A.purpose) + '</td></tr><tr><td class="muted">Valid</td><td>12 months from signature, unless you withdraw it sooner</td></tr></table>' +
-        '<h3 style="margin:18px 0 8px">Authorization wording <span class="pill">' + esc(me.consent.version) + '</span></h3><div class="consent">' + esc(me.consent.body) + '</div>' +
-        (!me.consent.approved_by_counsel ? '<p class="counsel" style="margin-top:12px">Draft wording for review by counsel before go-live.</p>' : '');
+        '<h3 style="margin:18px 0 8px">Authorization wording <span class="pill">' + esc(me.consent.version) + '</span></h3><div class="consent">' + esc(me.consent.body) + '</div>';
     } else if (A.step === 4) {
       body = '<h2>Sign</h2><p class="sub">Type your full name as it appears on your profile (' + esc(me.member.name) + '). We email you a code to confirm it is you, and you get a copy of what you signed.</p>' +
         '<div class="grid g2"><div class="field"><label for="sig">Full name</label><input id="sig" autocomplete="name" value="' + esc(A.sig) + '"></div><div class="field"><label for="ttl">Title</label><input id="ttl" value="' + esc(A.title || me.member.title || '') + '"></div></div>' +
