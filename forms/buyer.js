@@ -182,7 +182,7 @@
             { k: 'eus', l: 'Signed End-User Statement', hint: 'On the OEM template, model and quantity matching the PO.', req: true },
             { k: 'dcAttest', l: 'Data center attestation', hint: 'Signed by the operator.', req: true },
             { k: 'ids', l: 'Government ID for each owner of 25% or more', req: true },
-            { k: 'counsel', l: 'Other compliance documents', hint: 'Anything prepared by internal or external counsel on the transaction.' }
+            { k: 'counsel', l: 'Other compliance documents', hint: 'Any other compliance document for this transaction.' }
           ] }
         ] },
 

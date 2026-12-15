@@ -185,7 +185,7 @@
     var kinds = { oem: 'Manufacturers', distributor: 'Distributors', integrator: 'Integrators', partner: 'Authorized partners' };
     return '<section class="card"><div class="spread"><div><div class="kicker">Your choice, always</div><h2>Which manufacturers are you open to?</h2><p class="sub">We only ask the questions the manufacturers you mark open need, and we only ever share your file with manufacturers you mark open and include in your signed authorization. An exclusion always wins and stops anything not yet sent.</p></div>' +
       '<label class="choice" style="max-width:360px;margin:0"><input type="checkbox" data-a="newoems"' + (me.client.open_to_new_oems ? ' checked' : '') + (ro ? ' disabled' : '') + '><span><b>Include manufacturers we add later</b><span class="d">Only if your authorization covers all open manufacturers. You can exclude any of them.</span></span></label></div>' +
-      (ro ? '<p class="counsel">Only an owner or authorized signer on your file can change manufacturer choices.</p>' : '') +
+      (ro ? '<p class="notice">Only an owner or authorized signer on your file can change manufacturer choices.</p>' : '') +
       Object.keys(kinds).map(function (k) {
         var list = me.oems.filter(function (o) { return o.kind === k; }); if (!list.length) return '';
         return '<h4 class="kicker" style="margin:20px 0 10px">' + kinds[k] + '</h4><div class="oems">' + list.map(function (o) {
@@ -230,6 +230,7 @@
       var scopeText = A.scope === 'all_open' ? 'Any OEM marked open' + (me.client.open_to_new_oems ? ', including OEMs added later' : '') + ' (currently ' + open.map(function (o) { return o.name; }).join(', ') + ')' : A.oems.map(oemName).join(', ');
       body = '<h2>Review what you are signing</h2><table class="t"><tr><td class="muted" style="width:160px">Client</td><td><b>' + esc(me.client.legal_name) + '</b></td></tr><tr><td class="muted">OEMs</td><td>' + esc(scopeText) + '</td></tr>' +
         '<tr><td class="muted">Information</td><td>' + A.cats.map(catLabel).map(esc).join(', ') + '</td></tr><tr><td class="muted">Purpose</td><td>' + esc(A.purpose) + '</td></tr><tr><td class="muted">Valid</td><td>12 months from signature, unless you withdraw it sooner</td></tr></table>' +
+        '<p class="notice" style="margin-top:14px">We submit your file on your behalf directly to the manufacturers above, and to nobody else unless you tell us otherwise.</p>' +
         '<h3 style="margin:18px 0 8px">Authorization wording <span class="pill">' + esc(me.consent.version) + '</span></h3><div class="consent">' + esc(me.consent.body) + '</div>';
     } else if (A.step === 4) {
       body = '<h2>Sign</h2><p class="sub">Type your full name as it appears on your profile (' + esc(me.member.name) + '). We email you a code to confirm it is you, and you get a copy of what you signed.</p>' +
@@ -432,7 +433,7 @@
         waiting_desk: '<span class="pill gold">Waiting on order details</span>' }[f.status];
       var sc = f.site_contact || {}, site = sc.name ? ' (' + esc(sc.name) + (sc.title ? ', ' + esc(sc.title) : '') + (sc.company ? ' at ' + esc(sc.company) : '') + ')' : '';
       var who = f.signer === 'data_center' ? 'Signed by the data center owner or operator' : 'Signed by an owner or authorized signer';
-      var detail = f.status === 'signed' ? 'Signed by ' + esc(f.signed.signer) + ' on ' + fmtDate(f.signed.signed_at) + '.'
+      var detail = f.status === 'signed' ? 'Signed by ' + esc(f.signed.signer) + ' on ' + fmtDate(f.signed.signed_at) + '. Your completed copy is ready to download.'
         : f.status === 'uploaded' || f.status === 'uploaded_verified' ? 'Signed copy ' + esc(up.file) + ' uploaded on ' + fmtDate(up.at) + '.'
         : f.status === 'own_uploaded' || f.status === 'own_verified' ? 'You uploaded your own ' + esc(f.title.toLowerCase()) + ' (' + esc(f.own_upload.file) + ', ' + fmtDate(f.own_upload.at) + '), so we use it in place of ours.'
         : f.status === 'needs_answers' ? 'Answer the open questions and this form is ready.'
@@ -446,6 +447,7 @@
       var t = typeOf(f), upOk = f.can_upload && t && canUpload() && !ex && f.status !== 'needs_answers' && f.status !== 'waiting_desk' && f.status !== 'signed';
       var btns = (f.sample && !ex && f.signer === 'client' ? '<a class="btn sm ghost" href="' + esc(f.sample) + '" target="_blank" rel="noopener">Open pre-filled form</a>' : '') +
         (f.download && !ex ? '<a class="btn sm ghost" href="' + esc(f.download) + '" rel="noopener">Download to sign</a>' : '') +
+        (f.status === 'signed' && f.signed && f.signed.copy ? '<a class="btn sm" href="' + esc(f.signed.copy) + '" target="_blank" rel="noopener">Download signed copy</a>' : '') +
         (upOk ? '<label class="drop">' + (up ? 'Replace signed copy' : 'Upload signed copy') + '<input type="file" data-up="' + esc(t.key) + '" data-form="' + esc(f.title) + '" accept=".pdf,.png,.jpg,.jpeg"></label>' : '') +
         (f.status === 'needs_answers' && !ex && wantedForms().some(function (w) { return w.key === f.key; }) ? '<button class="btn sm" data-a="goq" data-q1="' + esc(f.open[0]) + '">Answer them</button>' : '') +
         ((f.status === 'ready' || f.status === 'resign') && f.signer === 'client' && !ex ? (canSign() ? '<button class="btn sm gold" data-a="fsign" data-f="' + esc(f.key) + '">Review and sign</button>' : '<span class="small muted">An owner or signer signs this.</span>') : '');
@@ -471,7 +473,7 @@
     return '<div class="signpanel"><p class="small">You are signing <b>' + esc(f.title) + '</b> for ' + esc(st.me.client.legal_name) + '. Please open the pre-filled form and read every answer and statement before you sign. If anything is wrong, fix it in the questionnaire first.</p>' +
       '<div class="grid g2"><div class="field"><label for="fsig">Type your full name to sign (' + esc(nm) + ')</label><input id="fsig" value="' + esc(S.sig) + '" autocomplete="name"></div>' +
       '<div class="field"><label for="fttl">Your title</label><input id="fttl" value="' + esc(S.title || st.me.member.title || '') + '"></div></div>' +
-      '<label class="chk"><input type="checkbox" id="fread"' + (S.read ? ' checked' : '') + '> I have read the pre-filled form and its answers are accurate.</label>' +
+      '<label class="chk"><input type="checkbox" id="fread"' + (S.read ? ' checked' : '') + '> I have read this pre-filled form. Its answers are true, complete and accurate, and I am authorized to sign it for the company.</label>' +
       (S.sent ? '<div class="field" style="margin-top:10px"><label for="fcd">Six-digit code sent to ' + esc(st.me.member.email) + '</label><input id="fcd" inputmode="numeric" maxlength="6"' + (DEMO ? ' placeholder="Demo code: 123456"' : '') + '></div>' : '') +
       '<div class="row" style="margin-top:10px">' + (S.sent ? '<button class="btn gold" data-a="fsigngo">Sign</button>' : '<button class="btn" data-a="fcode">Email me a code to sign</button>') + '<button class="btn ghost" data-a="fcancel">Cancel</button></div></div>';
   }
@@ -549,7 +551,7 @@
     if (a === 'sign') {
       var code = document.getElementById('scd').value.trim();
       api('authorize', { scope_mode: A().scope, oem_ids: A().scope === 'selected' ? A().oems : [], data_categories: A().cats, purpose: A().purpose, signer_title: A().title, signature_text: A().sig, code: code })
-        .then(function () { st.auth = { step: 0, scope: 'selected', oems: [], cats: [], purpose: '', title: '', sig: '', code: '', sent: false }; toast('Signed. A copy is on its way to your inbox.'); return refresh(); }).catch(function (x) { toast(x.message, true); });
+        .then(function () { st.auth = { step: 0, scope: 'selected', oems: [], cats: [], purpose: '', title: '', sig: '', code: '', sent: false }; toast('Thank you. Your file is authorized. We submit it on your behalf only to the manufacturers you selected, and your signed forms are ready to download.'); st.tab = 'forms'; return refresh(); }).catch(function (x) { toast(x.message, true); });
     }
   });
   root.addEventListener('change', function (e) {

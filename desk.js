@@ -96,6 +96,7 @@
       fileVetting: function (decision, reason) { return edge('desk/file-vetting', { client_id: st.clientId, decision: decision, reason: reason || null }); },
       fileApprove: function (decision, reason) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/file-approve', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, decision: decision, reason: reason || null }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
       fileQ: function (extra) { return edge('desk/file-questionnaire', Object.assign({ client_id: st.clientId }, extra || {})); },
+      veraInvite: function (p) { return edge('desk/vera-invite', Object.assign({ client_id: st.clientId }, p)); },
       order: function (answers) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/order', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, answers: answers || null }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); }
     };
   })();
@@ -116,6 +117,7 @@
     linkVetting: function () { return Promise.resolve(); },
     fileVetting: function (decision) { var c = window.HubDemo.desk.data().client; c.file_vetting = decision === 'decline' ? 'declined' : (c.file_vetting === 'first_approved' ? 'approved' : 'first_approved'); return Promise.resolve(); },
     order: function () { return Promise.resolve(null); },
+    veraInvite: function (p) { return Promise.resolve(p.send ? { ok: true, emailed: false, to: p.contact.email } : { ok: true, preview: true, to: p.contact.email, subject: 'Thank you, we\'re starting your compliance file', html: '<p style="font-family:sans-serif;padding:20px">Sample data: the live desk shows the real email here.</p>' }); },
     fileApprove: function (decision) { var c = window.HubDemo.desk.data().client; c.desk_approval = decision === 'decline' ? 'declined' : (c.desk_approval === 'pending' ? 'first_approved' : 'approved'); return Promise.resolve(); },
     siteSigned: function (k) { return wrap(function () { window.HubDemo.desk.siteSigned(k); }); },
     screen: function (k, a, done) { return wrap(function () { window.HubDemo.desk.screen(k, a, done); }); },
@@ -256,7 +258,7 @@
   function formsView() {
     var d = st.data;
     if (!DEMO) {
-      return head() + fileCard() + orderCard() + '<section class="card"><div class="kicker">OEM forms</div><h2>Prepared and signed forms</h2><table class="t"><tr><th>Form</th><th>Status</th><th>Signer</th></tr>' +
+      return head() + inviteCard() + fileCard() + orderCard() + '<section class="card"><div class="kicker">OEM forms</div><h2>Prepared and signed forms</h2><table class="t"><tr><th>Form</th><th>Status</th><th>Signer</th></tr>' +
         (d.live_forms || []).map(function (f) { var t = f.hub_form_templates || {}; return '<tr><td><b>' + esc(t.title || f.template_key) + '</b>' + (f.po_ref ? '<div class="small muted">PO ' + esc(f.po_ref) + '</div>' : '') + '</td><td><span class="pill ' + (f.needs_resign ? 'err' : f.status === 'signed' ? 'ok' : 'gold') + '">' + (f.needs_resign ? 'sign again' : esc(f.status)) + '</span></td><td class="small">' + esc(f.signer_name || '') + (f.signed_at ? '<br>' + fmtDate(f.signed_at) : '') + '</td></tr>'; }).join('') +
         '</table></section><section class="card" style="margin-top:18px"><div class="kicker">Desk screenings</div><table class="t"><tr><th>Checklist</th><th>Status</th><th>Result</th></tr>' +
         (d.live_screenings || []).map(function (x) { return '<tr><td>' + esc(x.template_key) + '</td><td>' + esc(x.status) + '</td><td>' + (x.hard_stop ? '<span class="pill err">Hard stop</span>' : x.score != null ? 'Score ' + esc(x.score) : '') + '</td></tr>'; }).join('') + '</table></section>';
@@ -309,6 +311,24 @@
         : '<b>Supplier questions are held</b> (' + (f.supply_held_questions || 0) + ' questions). Open them once we have shopped the requirement.') + '</div>' +
       (can ? '<button class="btn sm ' + (f.supply_open ? 'ghost' : '') + '" data-fsupply="' + (f.supply_open ? 0 : 1) + '">' + (f.supply_open ? 'Hold supplier questions' : 'Ask supplier questions') + '</button>' : '') + '</div></section>';
   }
+  // A file Vera opened from a teammate's forwarded paperwork (Dec 15 2026, Amanda): enter the client's real company name and
+  // contact, preview the thank-you email, then send it. The client gets a one-click link into their file. Nothing goes out
+  // until someone on the desk presses Send.
+  function inviteCard() {
+    var f = st.fileQ; if (!f || f.error || !f.vera_contact) return '';
+    var can = ['analyst', 'approver', 'admin'].indexOf(D.who()) >= 0, c = f.company || {}, v = f.vera_contact || {}, I = st.inv || (st.inv = { legal: c.legal_name || '', shown: c.display_name || '', name: v.name || '', title: v.title || '', email: v.email || '' });
+    var sent = f.invites || [], clients = (f.members || []);
+    var fld = function (id, label, val, hint) { return '<div class="field"><label for="' + id + '">' + label + '</label><input id="' + id + '" value="' + esc(val || '') + '"' + (can ? '' : ' disabled') + '>' + (hint ? '<div class="small muted">' + hint + '</div>' : '') + '</div>'; };
+    return '<section class="card" style="margin-bottom:18px"><div class="spread"><div><div class="kicker">Opened by Vera</div><h2>Client details and invite</h2>' +
+      '<p class="sub">Vera opened this file from forwarded paperwork. Check the company name and the client contact, then send them a thank-you email with a link to finish and authorize their file.</p></div>' +
+      '<div style="text-align:right">' + (sent.length ? '<span class="pill ok">Invited ' + fmtTime(sent[0].at) + '</span><div class="small muted" style="margin-top:6px">' + esc(sent[0].target) + '</div>' : clients.length ? '<span class="pill">' + clients.length + ' contact' + (clients.length > 1 ? 's' : '') + ' on file</span>' : '<span class="pill warn">Client not invited yet</span>') + '</div></div>' +
+      '<div class="grid g2">' + fld('inv_legal', 'Legal company name', I.legal) + fld('inv_shown', 'Name the client goes by <span class="muted">(optional)</span>', I.shown) +
+      fld('inv_name', 'Contact full name', I.name, 'They sign as this name, so use their full legal name.') + fld('inv_title', 'Contact title', I.title) + fld('inv_email', 'Contact email', I.email, 'A company address is best. Our own addresses cannot sign client forms.') + '</div>' +
+      (can ? '<div class="row" style="margin-top:10px"><button class="btn sm ghost" data-a="invprev">Preview email</button><button class="btn sm" data-a="invsend"' + (st.invPreview ? '' : ' disabled title="Preview the email first"') + '>Send invite to client</button></div>' : '<p class="small muted">An analyst, approver or admin sends the invite.</p>') +
+      (st.invPreview ? '<div class="small muted" style="margin-top:12px">To ' + esc(st.invPreview.to) + ' · Subject: ' + esc(st.invPreview.subject) + '</div><iframe title="Email preview" sandbox="" style="width:100%;height:720px;border:1px solid var(--line-2);border-radius:6px;margin-top:6px;background:#fff" srcdoc="' + esc(st.invPreview.html) + '"></iframe>' : '') +
+      '</section>';
+  }
+  function invRead() { var g = function (id) { var e = document.getElementById(id); return e ? e.value.trim() : ''; }; st.inv = { legal: g('inv_legal'), shown: g('inv_shown'), name: g('inv_name'), title: g('inv_title'), email: g('inv_email') }; return { legal_name: st.inv.legal, display_name: st.inv.shown || null, contact: { name: st.inv.name, title: st.inv.title || null, email: st.inv.email } }; }
   function screeningCard(k, sp, saved) {
     var done = saved && saved.status === 'complete', cur = st.scr[k] || (saved ? saved.items : null) || {};
     if (!st.scr[k]) { st.scr[k] = {}; Object.keys(cur).forEach(function (f) { st.scr[k][f] = cur[f]; }); cur = st.scr[k]; }
@@ -362,6 +382,15 @@
     if (ds.rjgo) run(D.verifyDoc(ds.rjgo, false, (document.getElementById('rjn').value || '').trim()), 'Sent back to the client.').then(function () { st.rejecting = null; render(); });
     if (ds.a === 'notify') { var uk = document.getElementById('ukind').value, um = (document.getElementById('umsg').value || '').trim(); run(D.notify(uk, um), DEMO ? 'Update recorded (demo: nothing was sent).' : 'Update sent to the client and logged.'); }
     if (ds.fpick) { var pk = {}; pk[ds.fpick] = ds.on === '1' ? 'clear' : 'open'; D.fileQ({ picks: pk }).then(function (r) { st.fileQ = r; render(); toast('Saved. The client now sees only the questions those manufacturers need.'); }).catch(function (x) { toast(x.message, true); }); }
+    if (ds.a === 'invprev') { D.veraInvite(invRead()).then(function (r) { st.invPreview = r; render(); }).catch(function (x) { toast(x.message, true); }); }
+    if (ds.a === 'invsend') {
+      var p = invRead(); if (!st.invPreview) return toast('Preview the email first.', true);
+      if (st.invPreview.to !== p.contact.email) { st.invPreview = null; render(); return toast('The email address changed. Preview again before sending.', true); }
+      if (st.invSending || !confirm('Send the thank-you invite to ' + p.contact.email + ' now? This saves the company and contact details on the file and emails the client a link to finish it.')) return;
+      st.invSending = true; t.disabled = true;
+      D.veraInvite(Object.assign(p, { send: true })).then(function (r) { st.invPreview = null; st.fileQ = null; toast(r.emailed ? 'Invite sent to ' + r.to + '.' : DEMO ? 'Saved (demo: nothing was sent).' : 'Details saved, but the email did not go out. Try again in a few minutes.', !r.emailed && !DEMO); return load(); })
+        .catch(function (x) { toast(x.message, true); }).finally(function () { st.invSending = false; });
+    }
     if (ds.fsupply) { if (ds.fsupply === '1' && !confirm('Open the supplier questions to this client? Do this once we have shopped their requirement.')) return; D.fileQ({ supply_open: ds.fsupply === '1' }).then(function (r) { st.fileQ = r; render(); toast(r.supply_open ? 'Supplier questions are open to the client. We sent no email.' : 'Supplier questions are held again.'); }).catch(function (x) { toast(x.message, true); }); }
     if (ds.a === 'ordsave') {
       var ans = {}; Array.prototype.forEach.call(root.querySelectorAll('[data-ord]'), function (el) { ans[el.dataset.ord] = el.value.trim(); });
@@ -370,7 +399,7 @@
     if (ds.a === 'chain') D.verifyChain().then(function (b) { toast(b && b.length ? 'Chain broken at entry ' + b[0].broken_at + '. Escalate to an admin.' : 'Chain intact: no entry has been changed or removed.', b && b.length); }).catch(function (x) { toast(x.message, true); });
   });
   root.addEventListener('change', function (e) {
-    if (e.target.id === 'pick') { st.clientId = e.target.value; st.scr = {}; st.order = null; st.fileQ = null; load(); }
+    if (e.target.id === 'pick') { st.clientId = e.target.value; st.scr = {}; st.order = null; st.fileQ = null; st.inv = null; st.invPreview = null; load(); }
     if (e.target.id === 'vetpick') { var vp = e.target.value, vc = (st.data.vet_candidates || []).filter(function (v) { return v.id === vp; })[0];
       if (!vp && !confirm('Unlink the earlier vetting from this file? Releases then need the desk to approve the completed file as the vetting.')) { render(); return; }
       if (vc && !vc.match && !confirm('This vetting does not match the file by email, ref or company. Link ' + vc.ref + ' (' + (vc.entity_name || '') + ') to ' + st.data.client.legal_name + '?')) { render(); return; }

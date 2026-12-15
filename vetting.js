@@ -184,7 +184,7 @@
       h += '</section>';
       h += '<div class="nav"><p>' + esc(last ? 'Submitting sends your dossier to a named reviewer. Nothing is shared with any counterparty without your agreement.' : 'Every answer is reviewed by a person. Precise answers move faster than general ones.') + '</p><div class="btns">' +
         (state.step > 0 ? '<button type="button" class="btn btn-line" data-back>Back</button>' : '') +
-        (last ? '<button type="button" class="btn btn-gold" data-submit>Submit dossier for review <span class="arr">→</span></button>' : '<button type="button" class="btn btn-gold" data-next>Continue <span class="arr">→</span></button>') +
+        (last ? '<button type="button" class="btn btn-gold" data-submit>Submit dossier <span class="arr">→</span></button>' : '<button type="button" class="btn btn-gold" data-next>Continue <span class="arr">→</span></button>') +
         '</div></div><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><p class="msg" id="msg" role="alert"></p><span class="saved" id="saved"></span></div>';
       return h;
     }
@@ -364,7 +364,7 @@
       return seq.then(function () { return log; });
     }
     function fail(btn, text) {
-      state.sent = false; btn.disabled = false; btn.innerHTML = 'Submit dossier for review <span class="arr">→</span>';
+      state.sent = false; btn.disabled = false; btn.innerHTML = 'Submit dossier <span class="arr">→</span>';
       $('#msg').textContent = text;
     }
     function done(ref, log) {
