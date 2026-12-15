@@ -97,7 +97,7 @@
         { at: ts(60 * 24 * 12), actor: 'desk@thechiefnegotiators.example', kind: 'desk', action: 'File opened', target: 'CH-7Q2M4KXA' },
         { at: ts(60 * 24 * 11), actor: 'jordan@northwind.example', kind: 'client', action: 'Signed in', target: '' },
         { at: ts(60 * 24 * 10), actor: 'jordan@northwind.example', kind: 'client', action: 'Buyer dossier submitted', target: 'GB-NW26A1' },
-        { at: ts(60 * 24 * 6), actor: 'approver@thechiefnegotiators.example', kind: 'desk', action: 'Vetting approved', target: 'GB-NW26A1' },
+        { at: ts(60 * 24 * 6), actor: 'approver@thechiefnegotiators.example', kind: 'desk', action: 'Vetting complete', target: 'GB-NW26A1' },
         { at: ts(60 * 24 * 3), actor: 'jordan@northwind.example', kind: 'client', action: 'Marked Cisco as excluded', target: 'Cisco' }
       ],
       desk: { who: 'analyst' }

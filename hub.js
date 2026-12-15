@@ -61,7 +61,7 @@
         : '<div class="field"><label for="cd">Six-digit code sent to ' + esc(st.email) + '</label><input id="cd" inputmode="numeric" maxlength="6" autocomplete="one-time-code"' + (DEMO ? ' placeholder="Demo code: 123456"' : '') + '></div><div class="row"><button class="btn" data-a="verify">Sign in</button><button class="btn ghost" data-a="back">Use another email</button></div>') +
       '<div class="start-cta"><b>Buying GPUs and new to us?</b><span class="muted small">Start your compliance file in a minute. We email you a code to confirm your address.</span><button class="btn ghost" data-a="tostart">Start a GPU file</button></div></div>';
   }
-  // A buyer opens their own file (Amanda, Dec 14 2026). Our desk approves it in two steps before anything is released.
+  // A buyer opens their own file (Amanda, Dec 14 2026). Clients are never told they are approved, only that the file was submitted (Amanda, Dec 15 2026).
   function startForm() {
     var f = st.start || {};
     if (st.startSent) return '<div class="signin"><div class="kicker">Start a GPU file</div><h2>Check your email</h2><p class="muted small">We sent a six-digit code to <b>' + esc(f.email) + '</b>. Enter it here to open your file. It works for 10 minutes.</p>' +
@@ -69,7 +69,7 @@
       '<div class="row"><button class="btn" data-a="startverify">Open my file</button><button class="btn ghost" data-a="startback">Change details</button></div></div>';
     function fld(id, label, type, ac, req) { return '<div class="field"><label for="' + id + '">' + label + (req ? '' : ' <span class="muted">(optional)</span>') + '</label><input id="' + id + '" type="' + type + '" autocomplete="' + ac + '" value="' + esc(f[id.slice(3)] || '') + '"></div>'; }
     return '<div class="signin start"><div class="kicker">Start a GPU file</div><h2>Open your compliance file</h2>' +
-      '<p class="muted small">Tell us who you are and we email you a code to confirm your work address. Your file opens straight away. You answer one questionnaire, we fill in every manufacturer\'s forms from it, and you review and sign. Nothing is shared with any manufacturer until you sign a release authorization and our desk has approved your file.</p>' +
+      '<p class="muted small">Tell us who you are and we email you a code to confirm your work address. Your file opens straight away. You answer one questionnaire, we fill in every manufacturer\'s forms from it, and you review and sign. Nothing is shared with any manufacturer until you sign a release authorization and our desk has checked your file.</p>' +
       fld('st-legal_name', 'Company legal name', 'text', 'organization', 1) + fld('st-name', 'Your full name', 'text', 'name', 1) + fld('st-title', 'Your title', 'text', 'organization-title', 0) +
       fld('st-email', 'Work email', 'email', 'email', 1) + fld('st-phone', 'Phone', 'tel', 'tel', 0) + fld('st-country', 'Country', 'text', 'country-name', 0) +
       '<div class="hp" aria-hidden="true"><label for="st-website">Website</label><input id="st-website" type="text" tabindex="-1" autocomplete="off"></div>' +
@@ -89,10 +89,10 @@
   // Our desk's review of the completed questionnaire is the buyer vetting (Dec 15 2026). One form for the buyer; this step is ours.
   function vetStep(me, vetOk, qOpen) {
     var t = 'Our desk reviews your completed file', fv = me.client.file_vetting, v = me.vetting;
-    if (vetOk) return [t, 'Approved by our compliance desk.', true, 'overview'];
+    if (vetOk) return [t, 'Your file has been submitted.', true, 'overview'];
     if (fv === 'declined' || (v && ['declined', 'on_hold'].indexOf(v.status) >= 0)) return [t, 'Our compliance desk will contact you about your file.', false, 'overview'];
     if (v && v.status === 'info_requested') return [t, 'Our compliance desk needs a little more from you. We will email you what is needed.', false, 'overview'];
-    if (qOpen) return [t, 'Starts when you submit your file. Nothing goes to any manufacturer until our desk approves your file.', false, 'overview'];
+    if (qOpen) return [t, 'Starts when you submit your file. Nothing goes to any manufacturer until our desk has checked your file.', false, 'overview'];
     return [t, 'Your questionnaire is complete and our compliance desk is reviewing it. You can keep going with your forms and documents.', false, 'overview'];
   }
   function overview() {
@@ -115,7 +115,7 @@
     var firstOpen = steps.findIndex(function (s) { return !s[2] && s[3] !== 'overview'; });   // the desk review is our step, not the client's
     var expiring = me.documents.filter(function (x) { return x.status === 'verified' && x.expires_on && daysTo(x.expires_on) <= 30; });
     var rel = me.releases || [];
-    var pend = { pending: 'Our compliance desk is reviewing your new file. You can keep going in the meantime: answer the questionnaire and sign your forms. Nothing is shared with any manufacturer until our desk approves your file and you sign the release authorization.', first_approved: 'Our compliance desk has given your file its first approval and the final approval is next. You can keep going in the meantime.' }[me.client.desk_approval];
+    var pend = { pending: 'Our compliance desk is reviewing your new file. You can keep going in the meantime: answer the questionnaire and sign your forms. Nothing is shared with any manufacturer until our desk has checked your file and you sign the release authorization.', first_approved: 'Our compliance desk is checking your new file. You can keep going in the meantime.' }[me.client.desk_approval];
     return (pend ? '<div class="note pend"><b>Desk review in progress.</b> ' + esc(pend) + '</div>' : '') + '<div class="grid g2"><section class="card"><div class="kicker">Readiness</div><h2>' + (pct === 100 ? 'Your file is ready to share' : 'Your file is ' + pct + '% ready') + '</h2>' +
       '<div class="ready" style="margin-top:12px"><div class="ring" style="--p:' + pct + '"><div><div><b>' + done + '/' + steps.length + '</b><br><span>steps</span></div></div></div><ul class="steps">' +
       steps.map(function (s, i) { return '<li class="' + (s[2] ? 'done' : (i === firstOpen ? 'now' : '')) + '"><span class="ck">' + (s[2] ? '✓' : '') + '</span><div><div class="t">' + s[0] + '</div><div class="d">' + esc(s[1]) + '</div></div></li>'; }).join('') +
@@ -130,7 +130,7 @@
   }
 
   // ---------- the NVIDIA compliance review: where the file stands and every update we have sent ----------
-  var UPD = { submitted: 'Questionnaire complete', in_review: 'Sent to the compliance review', info_needed: 'The reviewers asked for more', approved: 'Compliance review complete', reminder: 'Reminder', update: 'Update from our desk' };
+  var UPD = { submitted: 'Questionnaire complete', in_review: 'Sent to the compliance review', info_needed: 'The reviewers asked for more', approved: 'File submitted', reminder: 'Reminder', update: 'Update from our desk' };
   function reviewCard() {
     var me = st.me, j = me.journey, ups = me.updates || [];
     if (!j && !me.review_note) return '';

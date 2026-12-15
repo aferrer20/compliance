@@ -237,7 +237,7 @@
       }).join('') + '</table></section>';
   }
   // ---------- co-branded status updates to the client (owners and signers), each with a one-click link to their file ----------
-  var KINDS = [['in_review', 'In the compliance review'], ['info_needed', 'The reviewers asked for more'], ['approved', 'Compliance review complete'], ['reminder', 'Reminder: items still open'], ['update', 'General update']];
+  var KINDS = [['in_review', 'In the compliance review'], ['info_needed', 'The reviewers asked for more'], ['approved', 'File submitted to the manufacturer'], ['reminder', 'Reminder: items still open'], ['update', 'General update']];
   function kindLabel(k) { var x = KINDS.filter(function (y) { return y[0] === k; })[0]; return x ? x[1] : k === 'submitted' ? 'Questionnaire complete (automatic)' : k; }
   function updatesView() {
     var ups = st.data.updates || [];
