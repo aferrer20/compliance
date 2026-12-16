@@ -1,7 +1,8 @@
 /* Analyst console. Dark instrument chrome, paper dossier. */
 body.console{background:#0A1222;color:var(--on-navy)}
 .cbar{position:sticky;top:0;z-index:20;display:flex;align-items:center;justify-content:space-between;gap:18px;padding:12px 22px;background:rgba(7,13,26,.92);backdrop-filter:blur(10px);border-bottom:1px solid rgba(210,182,126,.22)}
-.cbar .lockup .cn{height:30px}.cbar .lockup .ssp{height:30px}.cbar .lockup .bar{height:24px}
+.cbar .lockup .cn{height:38px}.cbar .lockup .ssp{height:38px}.cbar .lockup .bar{height:30px}
+@media (max-width:640px){.cbar .lockup .cn{height:32px}.cbar .lockup .ssp{height:32px}.cbar .lockup .bar{height:26px}}
 .cbar .ttl{font:500 11px var(--mono);letter-spacing:.2em;text-transform:uppercase;color:var(--gold-lt)}
 .cbar .me{display:flex;align-items:center;gap:14px;font:500 11px var(--mono);letter-spacing:.08em;color:var(--on-navy-mute)}
 .cbar .me b{color:#fff;font-weight:500}

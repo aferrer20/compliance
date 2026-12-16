@@ -127,6 +127,14 @@
   var D = DEMO ? demo : live;
 
   // ---------- views ----------
+  // Signed-out (or failed) state: the same co-branded masthead as the desk itself.
+  function gate(msg) {
+    return '<header class="hub-top"><div class="wrap"><div class="hub-mast"><span class="lockup"><img class="cn" src="assets/brand/cn-white.png" alt="The Chief Negotiators"><span class="bar"></span><img class="ssp" src="assets/brand/ssp-white.png" alt="Strategic Supply Partners"></span>' +
+      '<span class="secure"><i></i>Restricted · compliance desk</span></div>' +
+      '<div class="hub-hero out"><div class="eyebrow">OEM releases</div><h1>Compliance desk</h1><p>For named reviewers only. Every release is checked against the client\'s signed authorization and approved by two people.</p></div></div></header>' +
+      '<main class="hub-main"><div class="wrap"><div class="signin"><div class="kicker">Reviewer access</div><h2>Sign in to continue</h2><p class="muted small">' + msg + '</p><a class="btn" href="review.html">Go to the review desk</a></div></div></main>' +
+      '<footer class="hub-foot"><div class="wrap"><span class="lockup"><img class="cn" src="assets/brand/cn-white.png" alt="The Chief Negotiators"><span class="bar"></span><img class="ssp" src="assets/brand/ssp-white.png" alt="Strategic Supply Partners"></span><span class="ft">Chief Negotiators LLC · Strategic Supply Partners Pty Ltd · <a href="privacy.html">Privacy</a></span></div></footer>';
+  }
   function frame(inner) {
     var role = D.who();
     return (DEMO ? '<div class="sample-bar"><b>Sample data.</b> Fictional client, placeholder OEM requirements and made-up stock levels. Releases here send nothing.</div>' : '') +
@@ -411,7 +419,7 @@
   window.HubDesk = {
     start: function () {
       return D.init().then(D.clients).then(function (cs) { st.clients = cs; var want = new URLSearchParams(location.search).get('client'); st.clientId = (cs.filter(function (c) { return c.id === want; })[0] || cs.filter(function (c) { return c.desk_approval === 'pending' || c.desk_approval === 'first_approved'; })[0] || cs[0] || {}).id; return st.clientId ? load() : (root.innerHTML = frame('<div class="card">No client files yet.</div>')); })
-        .catch(function (e) { root.innerHTML = '<div class="signin"><h2>Compliance desk</h2><p class="muted">' + (e.message === 'signin' ? 'Sign in on the review desk first, then come back.' : esc(e.message)) + '</p><a class="btn" href="review.html">Go to the review desk</a></div>'; });
+        .catch(function (e) { root.innerHTML = gate(e.message === 'signin' ? 'Sign in on the review desk first, then come back.' : esc(e.message)); });
     },
     refresh: function () { return st.clientId ? load() : null; }
   };
