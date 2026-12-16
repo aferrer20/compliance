@@ -46,11 +46,13 @@
       '<header class="hub-top"><div class="wrap"><div class="hub-mast">' +
       '<span class="lockup"><img class="cn" src="assets/brand/cn-white.png" alt="The Chief Negotiators"><span class="bar"></span><img class="ssp" src="assets/brand/ssp-white.png" alt="Strategic Supply Partners"></span>' +
       (c ? '<span class="client-mark"><span>Prepared for<br><b>' + esc(name) + '</b></span><span class="logo">' + esc(initials) + '</span></span>' : '<span class="secure"><i></i>Secure client portal</span>') +
-      '</div>' + (me ? '<div class="hub-hero"><div class="eyebrow">Compliance Hub · ' + esc(c.ref) + '</div><h1>One compliance file. Released only where you say.</h1>' +
+      '</div>' + (!me ? '<div class="hub-hero out"><div class="eyebrow">Compliance Hub · Client portal</div><h1>Your compliance file, <em>in one secure place.</em></h1>' +
+      '<p>Sign in to keep your company details and documents current, choose the manufacturers you are open to, and see every release of your file.</p></div>' : '') +
+      (me ? '<div class="hub-hero"><div class="eyebrow">Compliance Hub · ' + esc(c.ref) + '</div><h1>One compliance file. Released only where you say.</h1>' +
       '<p>Keep your company information and documents current in one place, choose the manufacturers you are open to, and sign once to let us share your file with them. You can see every release and change your mind at any time. NVIDIA and the manufacturer run the compliance review and set its timing; we keep you updated at every step.</p>' +
       '<nav class="hub-tabs" role="tablist">' + tabs.map(function (t) { return '<button role="tab" data-tab="' + esc(t[0]) + '" aria-selected="' + (st.tab === t[0]) + '">' + t[1] + (t[2] ? '<span class="n">' + t[2] + '</span>' : '') + '</button>'; }).join('') + '</nav></div>' : '') +
       '</div></header><main class="hub-main"><div class="wrap">' + inner + '</div></main>' +
-      '<footer class="hub-foot"><div class="wrap">Chief Negotiators LLC · Strategic Supply Partners Pty Ltd · <a href="privacy.html">Privacy</a>' + (me ? ' · Signed in as ' + esc(me.member.email) + ' · <a href="#" data-a="signout">Sign out</a>' : '') + '</div></footer>';
+      '<footer class="hub-foot"><div class="wrap"><span class="lockup"><img class="cn" src="assets/brand/cn-white.png" alt="The Chief Negotiators"><span class="bar"></span><img class="ssp" src="assets/brand/ssp-white.png" alt="Strategic Supply Partners"></span><span class="ft">Chief Negotiators LLC · Strategic Supply Partners Pty Ltd · <a href="privacy.html">Privacy</a>' + (me ? ' · Signed in as ' + esc(me.member.email) + ' · <a href="#" data-a="signout">Sign out</a>' : '') + '</span></div></footer>';
   }
 
   // ---------- sign in ----------
