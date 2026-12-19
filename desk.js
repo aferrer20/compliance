@@ -328,7 +328,7 @@
       (st.invPreview ? '<div class="small muted" style="margin-top:12px">To ' + esc(st.invPreview.to) + ' · Subject: ' + esc(st.invPreview.subject) + '</div><iframe title="Email preview" sandbox="" style="width:100%;height:720px;border:1px solid var(--line-2);border-radius:6px;margin-top:6px;background:#fff" srcdoc="' + esc(st.invPreview.html) + '"></iframe>' : '') +
       '</section>';
   }
-  function invRead() { var g = function (id) { var e = document.getElementById(id); return e ? e.value.trim() : ''; }; st.inv = { legal: g('inv_legal'), shown: g('inv_shown'), name: g('inv_name'), title: g('inv_title'), email: g('inv_email') }; return { legal_name: st.inv.legal, display_name: st.inv.shown || null, contact: { name: st.inv.name, title: st.inv.title || null, email: st.inv.email } }; }
+  function invRead() { var g = function (id) { var e = document.getElementById(id); return e ? e.value.trim() : ''; }; st.inv = { legal: g('inv_legal'), shown: g('inv_shown'), name: g('inv_name'), title: g('inv_title'), email: g('inv_email').toLowerCase() }; return { legal_name: st.inv.legal, display_name: st.inv.shown || null, contact: { name: st.inv.name, title: st.inv.title || null, email: st.inv.email } }; }
   function screeningCard(k, sp, saved) {
     var done = saved && saved.status === 'complete', cur = st.scr[k] || (saved ? saved.items : null) || {};
     if (!st.scr[k]) { st.scr[k] = {}; Object.keys(cur).forEach(function (f) { st.scr[k][f] = cur[f]; }); cur = st.scr[k]; }
@@ -385,7 +385,7 @@
     if (ds.a === 'invprev') { D.veraInvite(invRead()).then(function (r) { st.invPreview = r; render(); }).catch(function (x) { toast(x.message, true); }); }
     if (ds.a === 'invsend') {
       var p = invRead(); if (!st.invPreview) return toast('Preview the email first.', true);
-      if (st.invPreview.to !== p.contact.email) { st.invPreview = null; render(); return toast('The email address changed. Preview again before sending.', true); }
+      if (String(st.invPreview.to || '').toLowerCase() !== p.contact.email) { st.invPreview = null; render(); return toast('The email address changed. Preview again before sending.', true); }
       if (st.invSending || !confirm('Send the thank-you invite to ' + p.contact.email + ' now? This saves the company and contact details on the file and emails the client a link to finish it.')) return;
       st.invSending = true; t.disabled = true;
       D.veraInvite(Object.assign(p, { send: true })).then(function (r) { st.invPreview = null; st.fileQ = null; toast(r.emailed ? 'Invite sent to ' + r.to + '.' : DEMO ? 'Saved (demo: nothing was sent).' : 'Details saved, but the email did not go out. Try again in a few minutes.', !r.emailed && !DEMO); return load(); })
