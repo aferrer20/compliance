@@ -29,7 +29,7 @@
         return q(sb.from('vetting_reviewers').select('email,role').eq('email', s.user.email.toLowerCase()).maybeSingle()).then(function (rev) { if (!rev) throw new Error('Not a compliance desk member.'); me = rev; });
       });
     }
-    function clients() { return q(sb.from('hub_clients').select('id,ref,legal_name,display_name,status,brand,desk_approval').order('legal_name')); }
+    function clients() { return q(sb.from('hub_clients').select('id,ref,legal_name,display_name,status,brand,desk_approval,created_at').order('legal_name')); }
     function data(clientId) {
       return Promise.all([
         q(sb.from('hub_clients').select('*').eq('id', clientId).single()),
@@ -133,7 +133,7 @@
       '<header class="hub-top"><div class="wrap"><div class="hub-mast"><span class="lockup"><img class="cn" src="assets/brand/cn-white.png" alt="The Chief Negotiators"><span class="bar"></span><img class="ssp" src="assets/brand/ssp-white.png" alt="Strategic Supply Partners"></span>' +
       '<span class="client-mark">Compliance desk' + (DEMO ? '<span class="view-switch" style="margin-left:10px">' + ['analyst', 'approver', 'admin'].map(function (r) { return '<button data-as="' + r + '" aria-pressed="' + (role === r) + '">' + r[0].toUpperCase() + r.slice(1) + '</button>'; }).join('') + '</span>' : '<br><b>' + esc(D.email() || '') + ' · ' + esc(role || '') + '</b>') + '</span></div>' +
       '<div class="hub-hero"><div class="eyebrow">OEM releases</div><h1>Release only what the client signed for.</h1><p>Each package is checked against the client\'s signed authorization, OEM choices, verified documents and vetting at the moment it is prepared, approved and sent. Two people approve every release before it is sent.</p>' +
-      (st.clients.length > 1 ? '<div class="field" style="max-width:360px;margin-top:14px"><select id="pick">' + st.clients.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === st.clientId ? ' selected' : '') + '>' + esc(c.legal_name) + ' · ' + esc(c.ref) + (c.desk_approval === 'pending' || c.desk_approval === 'first_approved' ? ' · awaiting approval' : '') + '</option>'; }).join('') + '</select></div>' : '') +
+      (st.clients.length > 1 ? '<div class="field" style="max-width:360px;margin-top:14px"><select id="pick">' + st.clients.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === st.clientId ? ' selected' : '') + '>' + esc(c.legal_name) + ' · ' + esc(c.ref) + (c.status === 'closed' ? ' · closed' : c.desk_approval === 'pending' || c.desk_approval === 'first_approved' ? ' · awaiting approval' : '') + '</option>'; }).join('') + '</select></div>' : '') +
       '<nav class="hub-tabs">' + [['matrix', 'Who can receive']].concat(!DEMO || window.HUB_QUESTIONS ? [['forms', 'Forms and screening']] : []).concat([['releases', 'Release log'], ['updates', 'Client updates'], ['docs', 'Document review'], ['audit', 'Audit']]).map(function (t) { return '<button data-v="' + t[0] + '" aria-selected="' + (st.view === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</nav></div></div></header>' +
       '<main class="hub-main"><div class="wrap">' + inner + '</div></main>';
   }
@@ -410,7 +410,17 @@
 
   window.HubDesk = {
     start: function () {
-      return D.init().then(D.clients).then(function (cs) { st.clients = cs; var want = new URLSearchParams(location.search).get('client'); st.clientId = (cs.filter(function (c) { return c.id === want; })[0] || cs.filter(function (c) { return c.desk_approval === 'pending' || c.desk_approval === 'first_approved'; })[0] || cs[0] || {}).id; return st.clientId ? load() : (root.innerHTML = frame('<div class="card">No client files yet.</div>')); })
+      return D.init().then(D.clients).then(function (cs) {
+        // Open files first, closed ones last, so the picker leads with live work.
+        cs = cs.filter(function (c) { return c.status !== 'closed'; }).concat(cs.filter(function (c) { return c.status === 'closed'; }));
+        st.clients = cs;
+        var want = new URLSearchParams(location.search).get('client');
+        // Default (Dec 19): never a closed file. An open file awaiting desk
+        // approval first, then the newest open file, then whatever there is.
+        var open = cs.filter(function (c) { return c.status !== 'closed'; });
+        var newest = open.slice().sort(function (a, b) { return String(b.created_at || '') < String(a.created_at || '') ? -1 : String(b.created_at || '') > String(a.created_at || '') ? 1 : 0; })[0];
+        st.clientId = (cs.filter(function (c) { return c.id === want; })[0] || open.filter(function (c) { return c.desk_approval === 'pending' || c.desk_approval === 'first_approved'; })[0] || newest || cs[0] || {}).id;
+        return st.clientId ? load() : (root.innerHTML = frame('<div class="card">No client files yet.</div>')); })
         .catch(function (e) { root.innerHTML = '<div class="signin"><h2>Compliance desk</h2><p class="muted">' + (e.message === 'signin' ? 'Sign in on the review desk first, then come back.' : esc(e.message)) + '</p><a class="btn" href="review.html">Go to the review desk</a></div>'; });
     },
     refresh: function () { return st.clientId ? load() : null; }
