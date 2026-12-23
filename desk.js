@@ -90,6 +90,7 @@
       ack: function (id) { return q(sb.from('hub_releases').update({ status: 'acknowledged' }).eq('id', id)); },
       notify: function (kind, message) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/notify', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, kind: kind, message: message }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
       send: function (id) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/release', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ release_id: id }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
+      preview: function (id) { return edge('desk/release-preview', { release_id: id }); },
       verifyChain: function () { return q(sb.rpc('hub_audit_verify')); },
       setRep: function (email) { return q(sb.from('hub_clients').update({ owner_rep: email || null }).eq('id', st.clientId)); },
       linkVetting: function (id) { return q(sb.from('hub_clients').update({ vetting_id: id || null }).eq('id', st.clientId)); },
@@ -118,6 +119,7 @@
     linkVetting: function () { return Promise.resolve(); },
     fileVetting: function (decision) { var c = window.HubDemo.desk.data().client; c.file_vetting = decision === 'decline' ? 'declined' : (c.file_vetting === 'first_approved' ? 'approved' : 'first_approved'); return Promise.resolve(); },
     order: function () { return Promise.resolve(null); },
+    preview: function () { return Promise.reject(new Error('The file preview works on live files. Open the desk without ?demo=1.')); },
     answers: function () { return Promise.reject(new Error('The answers editor works on live files. Open the desk without ?demo=1.')); },
     veraInvite: function (p) { return Promise.resolve(p.send ? { ok: true, emailed: false, to: p.contact.email } : { ok: true, preview: true, to: p.contact.email, subject: 'Thank you, we\'re starting your compliance file', html: '<p style="font-family:sans-serif;padding:20px">Sample data: the live desk shows the real email here.</p>' }); },
     fileApprove: function (decision) { var c = window.HubDemo.desk.data().client; c.desk_approval = decision === 'decline' ? 'declined' : (c.desk_approval === 'pending' ? 'first_approved' : 'approved'); return Promise.resolve(); },
@@ -221,6 +223,7 @@
         if (r.status === 'prepared') btn = (DEMO || !s1 || s1.email === me ? '<button class="btn sm" data-ap="' + esc(r.id) + '">Approve (step 1 of 2)</button> ' : '<span class="small muted">Waiting for ' + esc(n1) + '</span> ') + '<button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
         if (r.status === 'first_approved') btn = (DEMO || !s2 || s2.email === me ? '<button class="btn sm" data-ap="' + esc(r.id) + '">Final approval</button> ' : '<span class="small muted">Waiting for ' + esc(n2) + '</span> ') + '<button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
         if (r.status === 'approved') btn = '<button class="btn sm gold" data-send="' + esc(r.id) + '">Send package to the team</button> <button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
+        if (r.status === 'prepared' || r.status === 'first_approved' || r.status === 'approved') btn += ' <button class="btn sm ghost" data-pv="' + esc(r.id) + '">Preview file</button>';
         if (r.status === 'released') btn = '<button class="btn sm ghost" data-ack="' + esc(r.id) + '">OEM confirmed receipt</button>';
         var form = st.withdrawing === r.id ? '<div class="field" style="margin-top:8px"><input id="wdr" placeholder="Why is it being withdrawn?"><div class="row" style="margin-top:6px"><button class="btn sm danger" data-wdgo="' + esc(r.id) + '">Withdraw</button><button class="btn sm ghost" data-wdno="1">Cancel</button></div></div>' : '';
         return '<tr><td class="mono small">' + esc(r.ref) + '</td><td><b>' + esc(r.oem_name) + '</b>' + (r.opportunity ? '<div class="small muted">' + esc(r.opportunity) + '</div>' : '') + '</td><td class="small">' + r.categories.map(catLabel).map(esc).join(', ') + '<br><span class="muted">' + r.document_ids.length + ' documents</span></td>' +
@@ -370,6 +373,17 @@
     if (ds.rescr) { st.scr[ds.rescr] = {}; run(D.rescreen(ds.rescr), 'New screening started.'); }
     // One send per click: the button locks until the result is back, so a double click cannot send a package twice.
     if (ds.send) { if (st.sending) return; st.sending = true; t.disabled = true; run(D.send(ds.send), DEMO ? 'Marked released (demo: nothing was sent).' : 'Sent to the account rep and logged. Once it is submitted to the manufacturer, send the client an In review update.').finally(function () { st.sending = false; }); }
+    // The exact compliance file the send would attach (cover, contents with hashes, answers by category), opened in a new tab.
+    if (ds.pv) {
+      if (st.previewing) return; st.previewing = true; t.disabled = true; var w0 = window.open('', '_blank');
+      toast('Building the compliance file...');
+      D.preview(ds.pv).then(function (j) {
+        var bin = atob(j.pdf), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        var url = URL.createObjectURL(new Blob([u], { type: 'application/pdf' }));
+        if (w0) w0.location.href = url; else { var a = document.createElement('a'); a.href = url; a.download = j.name || 'compliance-file.pdf'; a.click(); }
+        toast('Preview ready. Nothing was sent.');
+      }).catch(function (e) { if (w0) w0.close(); toast(e.message || 'Could not build the preview.', true); }).finally(function () { st.previewing = false; t.disabled = false; });
+    }
     if (ds.ack) run(D.ack(ds.ack), 'Receipt recorded.');
     if (ds.fa) {
       if (ds.fa === 'decline') { var why = window.prompt('Why are you declining this file? The client loses access. We do not email them.'); if (!why || why.trim().length < 10) return toast('Give a reason of at least 10 characters.', true); run(D.fileApprove('decline', why.trim()), 'File declined. The client can no longer sign in.'); }
