@@ -307,9 +307,9 @@
       }).join('') + '</div>' +
       (miss.length ? '<h3 style="margin-top:16px">Still needed</h3><ul class="tl">' + miss.slice(0, 60).map(function (q) { return '<li style="background:var(--warn-wash,#FBF3E2);padding:6px 10px;border-radius:4px"><span><span class="small muted">' + esc(q.section) + '</span><br>' + esc(q.label) + '</span></li>'; }).join('') + '</ul>' + (miss.length > 60 ? '<p class="small muted">and ' + (miss.length - 60) + ' more</p>' : '') : '') +
       (f.differ && f.differ.length ? '<p class="small" style="margin-top:10px"><b>Forwarded paperwork disagrees with the saved answer on:</b> ' + f.differ.map(function (d) { return esc(d.label); }).join('; ') + '. The saved answer was kept.</p>' : '') +
-      '<div class="spread" style="margin-top:14px;border-top:1px solid var(--line-2);padding-top:12px"><div class="small">' + (f.supply_open ? '<b>Supplier questions are open</b> to the client' + (f.supply_opened_by ? ' (opened by ' + esc(f.supply_opened_by) + (f.supply_opened_at ? ', ' + fmtDate(f.supply_opened_at) : '') + ')' : '') + '.'
-        : '<b>Supplier questions are held</b> (' + (f.supply_held_questions || 0) + ' questions). Open them once we have shopped the requirement.') + '</div>' +
-      (can ? '<button class="btn sm ' + (f.supply_open ? 'ghost' : '') + '" data-fsupply="' + (f.supply_open ? 0 : 1) + '">' + (f.supply_open ? 'Hold supplier questions' : 'Ask supplier questions') + '</button>' : '') + '</div></section>';
+      '<div class="spread" style="margin-top:14px;border-top:1px solid var(--line-2);padding-top:12px"><div class="small">' + (f.supply_open ? '<b>Supplier forms are released</b> for the client to sign' + (f.supply_opened_by ? ' (opened by ' + esc(f.supply_opened_by) + (f.supply_opened_at ? ', ' + fmtDate(f.supply_opened_at) : '') + ')' : '') + '.'
+        : '<b>Supplier forms are held</b>. The client already answers every supplier question in the questionnaire; release the forms for signing once we have shopped the requirement.') + '</div>' +
+      (can ? '<button class="btn sm ' + (f.supply_open ? 'ghost' : '') + '" data-fsupply="' + (f.supply_open ? 0 : 1) + '">' + (f.supply_open ? 'Hold supplier forms' : 'Release supplier forms') + '</button>' : '') + '</div></section>';
   }
   // A file Vera opened from a teammate's forwarded paperwork (Dec 15 2026, Amanda): enter the client's real company name and
   // contact, preview the thank-you email, then send it. The client gets a one-click link into their file. Nothing goes out
@@ -391,7 +391,7 @@
       D.veraInvite(Object.assign(p, { send: true })).then(function (r) { st.invPreview = null; st.fileQ = null; toast(r.emailed ? 'Invite sent to ' + r.to + '.' : DEMO ? 'Saved (demo: nothing was sent).' : 'Details saved, but the email did not go out. Try again in a few minutes.', !r.emailed && !DEMO); return load(); })
         .catch(function (x) { toast(x.message, true); }).finally(function () { st.invSending = false; });
     }
-    if (ds.fsupply) { if (ds.fsupply === '1' && !confirm('Open the supplier questions to this client? Do this once we have shopped their requirement.')) return; D.fileQ({ supply_open: ds.fsupply === '1' }).then(function (r) { st.fileQ = r; render(); toast(r.supply_open ? 'Supplier questions are open to the client. We sent no email.' : 'Supplier questions are held again.'); }).catch(function (x) { toast(x.message, true); }); }
+    if (ds.fsupply) { if (ds.fsupply === '1' && !confirm('Release the supplier forms for this client to sign? Do this once we have shopped their requirement.')) return; D.fileQ({ supply_open: ds.fsupply === '1' }).then(function (r) { st.fileQ = r; render(); toast(r.supply_open ? 'Supplier forms are released to the client. We sent no email.' : 'Supplier forms are held again.'); }).catch(function (x) { toast(x.message, true); }); }
     if (ds.a === 'ordsave') {
       var ans = {}; Array.prototype.forEach.call(root.querySelectorAll('[data-ord]'), function (el) { ans[el.dataset.ord] = el.value.trim(); });
       D.order(ans).then(function (r) { st.order = r; render(); toast(r && r.changed ? 'Order details saved. Forms that used them update now.' : 'Nothing changed.'); }).catch(function (x) { toast(x.message, true); });
