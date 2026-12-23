@@ -109,7 +109,7 @@
       ['Sign each manufacturer\'s forms', toSign ? toSign + ' form' + (toSign > 1 ? 's' : '') + ' pre-filled and ready for your signature.' + (waitSite ? ' ' + waitSite + ' waiting on your data center.' : '') : (waitSite ? waitSite + ' waiting on your data center\'s signer.' : 'All signed.'), toSign === 0 && waitSite === 0, 'forms']] : [])
       .concat([
       ['Upload the documents those manufacturers need', missing ? missing + ' still needed or out of date.' : 'Everything your manufacturers need is on file.', missing === 0 && open.length > 0, 'documents'],
-      ['Sign the release authorization', a ? 'Signed ' + fmtDate(a.signed_at) + ' by ' + a.signer_name + '. Valid until ' + fmtDate(a.valid_until) + '.' : 'Not signed yet. We share nothing until you sign.', !!a, 'authorize']
+      ['Sign the release authorization', a ? 'Signed ' + fmtDate(a.signed_at) + ' by ' + a.signer_name + '. Valid until ' + fmtDate(a.valid_until) + '.' : 'Your last step, once your questions are answered and your forms are signed. We share nothing until you sign.', !!a, 'authorize']
     ]).concat(me.questionnaire ? [] : [vetStep(me, vetOk, 1)]);
     var done = steps.filter(function (s) { return s[2]; }).length, pct = Math.round(done / steps.length * 100);
     var firstOpen = steps.findIndex(function (s) { return !s[2] && s[3] !== 'overview'; });   // the desk review is our step, not the client's
@@ -205,6 +205,13 @@
     if (a && A.step === 0) return '<section class="card">' + head + '<h2>Your authorization is active</h2>' + currentAuth(a) +
       (st.revoking ? '<div class="card" style="margin-top:16px;border-color:#EBC7C1"><h3>Withdraw this authorization?</h3><p class="sub">This stops all future releases straight away, including any package we have prepared but not sent. It does not recall what was already shared.</p><div class="field"><label for="why">Tell us briefly why</label><textarea id="why" rows="2"></textarea></div><div class="row"><button class="btn danger" data-a="revokego">Withdraw now</button><button class="btn ghost" data-a="revokeno">Keep it</button></div></div>'
         : '<div class="row" style="margin-top:16px"><button class="btn ghost" data-a="newauth">Sign an updated authorization</button><button class="btn danger" data-a="revoke">Withdraw authorization</button></div>') + '</section>';
+    // Dec 23 2026: the authorization is the last step, once every question is answered and every ready form is signed.
+    var qLeft = qOpenCount(), fLeft = formsToSign().length;
+    if (me.questionnaire && (qLeft || fLeft)) return '<section class="card">' + head + '<h2>' + (a ? 'Finish your file before you sign an updated authorization' : 'This is your last step') + '</h2>' +
+      '<p class="sub">You sign the release authorization once, at the end, after every question is answered and your pre-filled forms are signed. That way nothing new comes up after you sign.</p>' +
+      '<ul class="steps" style="margin-top:12px">' + [[qLeft, 'question', 'still to answer'], [fLeft, 'pre-filled form', 'ready for your signature']].filter(function (x) { return x[0]; }).map(function (x) { return '<li class="now"><span class="ck"></span><div><div class="t">' + x[0] + ' ' + x[1] + (x[0] > 1 ? 's' : '') + '</div><div class="d">' + x[2] + '</div></div></li>'; }).join('') + '</ul>' +
+      '<div class="row" style="margin-top:16px">' + (qLeft ? '<button class="btn" data-tab="questionnaire">Continue the questionnaire</button>' : '<button class="btn" data-tab="forms">Review and sign my forms</button>') +
+      (a ? '<button class="btn ghost" data-a="authback">Back to my authorization</button>' : '') + '</div>' + (a ? currentAuth(a) : '') + '</section>';
     if (A.step === 0) A.step = 1;
     var open = me.oems.filter(function (o) { return prefOf(o.id) === 'open'; });
     if (!A.oems.length && A.step === 1) A.oems = open.map(function (o) { return o.id; });
@@ -272,7 +279,7 @@
     var p = st.me && st.me.questionnaire ? st.me.questionnaire.questions.filter(function (x) { return x.id === w.q; })[0] : null;
     if (p && !applies(p, a, (d || 0) + 1)) return false;
     var v = a[w.q]; if ('eq' in w) return v === w.eq; if ('ne' in w) return has(v) && v !== w.ne; return has(v); }
-  // held: supply partner forms wait until our desk has shopped the requirement and opens them.
+  // held: kept for older files; since Dec 23 2026 the hub asks the supply partner questions from the start.
   function myForms() { return (st.me.forms || []).filter(function (f) { return !f.held && prefOf(f.oem_id) !== 'excluded' && (!isOurs(f) || oursNeeded(f)); }); }
   // A company document we prepare is needed only when an OEM the client is open to (every OEM, if none is chosen yet)
   // requires its document type, or, for the credit application and trade references, once the client applies for credit
@@ -284,7 +291,7 @@
     return !!req[f.doc_key];
   }
   function ourFormFor(docKey) { return (st.me.forms || []).filter(function (f) { return isOurs(f) && f.doc_key === docKey; })[0] || null; }
-  function formsToSign() { return myForms().filter(function (f) { return f.signer === 'client' && (f.status === 'ready' || f.status === 'resign'); }); }
+  function formsToSign() { return wantedForms().filter(function (f) { return f.signer === 'client' && (f.status === 'ready' || f.status === 'resign'); }); }
   // Our company documents (group "file": ownership, board, trade references, credit application) belong to no OEM.
   function isOurs(f) { return f.group === 'file'; }
   function isSupply(f) { return !isOurs(f) && (f.group === 'supply' || f.oem_id == null); }
@@ -516,6 +523,7 @@
     if (a === 'verify') api('auth/verify', { email: st.email, code: document.getElementById('cd').value.trim() }).then(function (r) { store.set(SKEY, r.session); return refresh(); }).catch(function (x) { toast(x.message, true); });
     if (a === 'signout') api('auth/signout').finally(function () { store.del(SKEY); clearWork(); st.codeSent = false; st.tab = 'overview'; render(); });
     if (a === 'newauth') { st.auth.step = 1; render(); }
+    if (a === 'authback') { st.auth.step = 0; render(); }
     if (a === 'qlater') return api('link/email').then(function (r) { toast(r.emailed ? 'Sent. Check your inbox for a one-click link back to your file.' : (r.note || 'Check your inbox.')); }).catch(function (x) { toast(x.message, true); });
     if (a === 'qnext' || a === 'qback') { var pgs = qPages(), ix = pgs.findIndex(function (x) { return x.key === st.qpage; }), to = pgs[ix + (a === 'qnext' ? 1 : -1)]; if (to) goPage(to.key); return; }
     if (a === 'qgo') { st.showMiss = true; return goPage(t.dataset.p, t.dataset.q); }

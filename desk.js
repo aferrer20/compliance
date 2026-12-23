@@ -307,9 +307,7 @@
       }).join('') + '</div>' +
       (miss.length ? '<h3 style="margin-top:16px">Still needed</h3><ul class="tl">' + miss.slice(0, 60).map(function (q) { return '<li style="background:var(--warn-wash,#FBF3E2);padding:6px 10px;border-radius:4px"><span><span class="small muted">' + esc(q.section) + '</span><br>' + esc(q.label) + '</span></li>'; }).join('') + '</ul>' + (miss.length > 60 ? '<p class="small muted">and ' + (miss.length - 60) + ' more</p>' : '') : '') +
       (f.differ && f.differ.length ? '<p class="small" style="margin-top:10px"><b>Forwarded paperwork disagrees with the saved answer on:</b> ' + f.differ.map(function (d) { return esc(d.label); }).join('; ') + '. The saved answer was kept.</p>' : '') +
-      '<div class="spread" style="margin-top:14px;border-top:1px solid var(--line-2);padding-top:12px"><div class="small">' + (f.supply_open ? '<b>Supplier questions are open</b> to the client' + (f.supply_opened_by ? ' (opened by ' + esc(f.supply_opened_by) + (f.supply_opened_at ? ', ' + fmtDate(f.supply_opened_at) : '') + ')' : '') + '.'
-        : '<b>Supplier questions are held</b> (' + (f.supply_held_questions || 0) + ' questions). Open them once we have shopped the requirement.') + '</div>' +
-      (can ? '<button class="btn sm ' + (f.supply_open ? 'ghost' : '') + '" data-fsupply="' + (f.supply_open ? 0 : 1) + '">' + (f.supply_open ? 'Hold supplier questions' : 'Ask supplier questions') + '</button>' : '') + '</div></section>';
+      '<p class="small muted" style="margin-top:14px;border-top:1px solid var(--line-2);padding-top:12px">Supplier questions are part of the client\'s questionnaire from the start, so the client answers everything before signing the release authorization.</p></section>';
   }
   // A file Vera opened from a teammate's forwarded paperwork (Dec 15 2026, Amanda): enter the client's real company name and
   // contact, preview the thank-you email, then send it. The client gets a one-click link into their file. Nothing goes out
