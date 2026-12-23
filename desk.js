@@ -218,7 +218,7 @@
         var btn = '';
         if (r.status === 'prepared') btn = (DEMO || !s1 || s1.email === me ? '<button class="btn sm" data-ap="' + esc(r.id) + '">Approve (step 1 of 2)</button> ' : '<span class="small muted">Waiting for ' + esc(n1) + '</span> ') + '<button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
         if (r.status === 'first_approved') btn = (DEMO || !s2 || s2.email === me ? '<button class="btn sm" data-ap="' + esc(r.id) + '">Final approval</button> ' : '<span class="small muted">Waiting for ' + esc(n2) + '</span> ') + '<button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
-        if (r.status === 'approved') btn = '<button class="btn sm gold" data-send="' + esc(r.id) + '">Send to OEM</button> <button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
+        if (r.status === 'approved') btn = '<button class="btn sm gold" data-send="' + esc(r.id) + '">Send package to the team</button> <button class="btn sm ghost" data-wd="' + esc(r.id) + '">Withdraw</button>';
         if (r.status === 'released') btn = '<button class="btn sm ghost" data-ack="' + esc(r.id) + '">OEM confirmed receipt</button>';
         var form = st.withdrawing === r.id ? '<div class="field" style="margin-top:8px"><input id="wdr" placeholder="Why is it being withdrawn?"><div class="row" style="margin-top:6px"><button class="btn sm danger" data-wdgo="' + esc(r.id) + '">Withdraw</button><button class="btn sm ghost" data-wdno="1">Cancel</button></div></div>' : '';
         return '<tr><td class="mono small">' + esc(r.ref) + '</td><td><b>' + esc(r.oem_name) + '</b>' + (r.opportunity ? '<div class="small muted">' + esc(r.opportunity) + '</div>' : '') + '</td><td class="small">' + r.categories.map(catLabel).map(esc).join(', ') + '<br><span class="muted">' + r.document_ids.length + ' documents</span></td>' +
@@ -363,7 +363,7 @@
     if (ds.scrdone) run(D.screen(ds.scrdone, st.scr[ds.scrdone] || {}, true), 'Screening completed.');
     if (ds.rescr) { st.scr[ds.rescr] = {}; run(D.rescreen(ds.rescr), 'New screening started.'); }
     // One send per click: the button locks until the result is back, so a double click cannot send a package twice.
-    if (ds.send) { if (st.sending) return; st.sending = true; t.disabled = true; run(D.send(ds.send), DEMO ? 'Marked released (demo: nothing was sent).' : 'Sent to the OEM and logged. The client was emailed that their file is in review.').finally(function () { st.sending = false; }); }
+    if (ds.send) { if (st.sending) return; st.sending = true; t.disabled = true; run(D.send(ds.send), DEMO ? 'Marked released (demo: nothing was sent).' : 'Sent to the account rep and logged. Once it is submitted to the manufacturer, send the client an In review update.').finally(function () { st.sending = false; }); }
     if (ds.ack) run(D.ack(ds.ack), 'Receipt recorded.');
     if (ds.fa) {
       if (ds.fa === 'decline') { var why = window.prompt('Why are you declining this file? The client loses access. We do not email them.'); if (!why || why.trim().length < 10) return toast('Give a reason of at least 10 characters.', true); run(D.fileApprove('decline', why.trim()), 'File declined. The client can no longer sign in.'); }
