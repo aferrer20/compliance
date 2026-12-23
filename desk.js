@@ -363,7 +363,7 @@
     if (ds.scrdone) run(D.screen(ds.scrdone, st.scr[ds.scrdone] || {}, true), 'Screening completed.');
     if (ds.rescr) { st.scr[ds.rescr] = {}; run(D.rescreen(ds.rescr), 'New screening started.'); }
     // One send per click: the button locks until the result is back, so a double click cannot send a package twice.
-    if (ds.send) { if (st.sending) return; st.sending = true; t.disabled = true; run(D.send(ds.send), DEMO ? 'Marked released (demo: nothing was sent).' : 'Sent to Amanda, Luisa and the account rep, and logged. Once you submit it to the manufacturer, send the client an In review update.').finally(function () { st.sending = false; }); }
+    if (ds.send) { if (st.sending) return; st.sending = true; t.disabled = true; run(D.send(ds.send), DEMO ? 'Marked released (demo: nothing was sent).' : 'Sent to the account rep and logged. Once it is submitted to the manufacturer, send the client an In review update.').finally(function () { st.sending = false; }); }
     if (ds.ack) run(D.ack(ds.ack), 'Receipt recorded.');
     if (ds.fa) {
       if (ds.fa === 'decline') { var why = window.prompt('Why are you declining this file? The client loses access. We do not email them.'); if (!why || why.trim().length < 10) return toast('Give a reason of at least 10 characters.', true); run(D.fileApprove('decline', why.trim()), 'File declined. The client can no longer sign in.'); }
