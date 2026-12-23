@@ -97,6 +97,7 @@
       fileApprove: function (decision, reason) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/file-approve', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, decision: decision, reason: reason || null }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); },
       fileQ: function (extra) { return edge('desk/file-questionnaire', Object.assign({ client_id: st.clientId }, extra || {})); },
       veraInvite: function (p) { return edge('desk/vera-invite', Object.assign({ client_id: st.clientId }, p)); },
+      answers: function (route, body) { return edge(route, Object.assign({ client_id: st.clientId }, body || {})); },
       order: function (answers) { return sb.auth.getSession().then(function (r) { return fetch(SB_URL + '/functions/v1/compliance-hub?r=desk/order', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + r.data.session.access_token }, body: JSON.stringify({ client_id: st.clientId, answers: answers || null }) }); }).then(function (r) { return r.json().then(function (j) { if (!r.ok) throw new Error(j.error); return j; }); }); }
     };
   })();
@@ -117,6 +118,7 @@
     linkVetting: function () { return Promise.resolve(); },
     fileVetting: function (decision) { var c = window.HubDemo.desk.data().client; c.file_vetting = decision === 'decline' ? 'declined' : (c.file_vetting === 'first_approved' ? 'approved' : 'first_approved'); return Promise.resolve(); },
     order: function () { return Promise.resolve(null); },
+    answers: function () { return Promise.reject(new Error('The answers editor works on live files. Open the desk without ?demo=1.')); },
     veraInvite: function (p) { return Promise.resolve(p.send ? { ok: true, emailed: false, to: p.contact.email } : { ok: true, preview: true, to: p.contact.email, subject: 'Thank you, we\'re starting your compliance file', html: '<p style="font-family:sans-serif;padding:20px">Sample data: the live desk shows the real email here.</p>' }); },
     fileApprove: function (decision) { var c = window.HubDemo.desk.data().client; c.desk_approval = decision === 'decline' ? 'declined' : (c.desk_approval === 'pending' ? 'first_approved' : 'approved'); return Promise.resolve(); },
     siteSigned: function (k) { return wrap(function () { window.HubDemo.desk.siteSigned(k); }); },
@@ -134,7 +136,7 @@
       '<span class="client-mark">Compliance desk' + (DEMO ? '<span class="view-switch" style="margin-left:10px">' + ['analyst', 'approver', 'admin'].map(function (r) { return '<button data-as="' + r + '" aria-pressed="' + (role === r) + '">' + r[0].toUpperCase() + r.slice(1) + '</button>'; }).join('') + '</span>' : '<br><b>' + esc(D.email() || '') + ' · ' + esc(role || '') + '</b>') + '</span></div>' +
       '<div class="hub-hero"><div class="eyebrow">OEM releases</div><h1>Release only what the client signed for.</h1><p>Each package is checked against the client\'s signed authorization, OEM choices, verified documents and vetting at the moment it is prepared, approved and sent. Two people approve every release before it is sent.</p>' +
       (st.clients.length > 1 ? '<div class="field" style="max-width:360px;margin-top:14px"><select id="pick">' + st.clients.map(function (c) { return '<option value="' + esc(c.id) + '"' + (c.id === st.clientId ? ' selected' : '') + '>' + esc(c.legal_name) + ' · ' + esc(c.ref) + (c.status === 'closed' ? ' · closed' : c.desk_approval === 'pending' || c.desk_approval === 'first_approved' ? ' · awaiting approval' : '') + '</option>'; }).join('') + '</select></div>' : '') +
-      '<nav class="hub-tabs">' + [['matrix', 'Who can receive']].concat(!DEMO || window.HUB_QUESTIONS ? [['forms', 'Forms and screening']] : []).concat([['releases', 'Release log'], ['updates', 'Client updates'], ['docs', 'Document review'], ['audit', 'Audit']]).map(function (t) { return '<button data-v="' + t[0] + '" aria-selected="' + (st.view === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</nav></div></div></header>' +
+      '<nav class="hub-tabs">' + [['matrix', 'Who can receive']].concat(!DEMO || window.HUB_QUESTIONS ? [['forms', 'Forms and screening']] : []).concat(window.HubAnswers ? [['answers', 'Answers']] : []).concat([['releases', 'Release log'], ['updates', 'Client updates'], ['docs', 'Document review'], ['audit', 'Audit']]).map(function (t) { return '<button data-v="' + t[0] + '" aria-selected="' + (st.view === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</nav></div></div></header>' +
       '<main class="hub-main"><div class="wrap">' + inner + '</div></main>';
   }
   function head() {
@@ -306,7 +308,7 @@
         return '<button class="btn sm ' + (on ? '' : 'ghost') + '" data-fpick="' + esc(m.id) + '" data-on="' + (on ? 1 : 0) + '"' + (can && m.choice !== 'excluded' ? '' : ' disabled') + ' title="' + (m.choice === 'excluded' ? 'The client excluded this manufacturer' : on ? 'Picked. Click to remove' : 'Click to pick for the client') + '">' + (on ? '✓ ' : '') + esc(m.name) + (m.choice === 'excluded' ? ' (excluded)' : '') + '</button>';
       }).join('') + '</div>' +
       (miss.length ? '<h3 style="margin-top:16px">Still needed</h3><ul class="tl">' + miss.slice(0, 60).map(function (q) { return '<li style="background:var(--warn-wash,#FBF3E2);padding:6px 10px;border-radius:4px"><span><span class="small muted">' + esc(q.section) + '</span><br>' + esc(q.label) + '</span></li>'; }).join('') + '</ul>' + (miss.length > 60 ? '<p class="small muted">and ' + (miss.length - 60) + ' more</p>' : '') : '') +
-      (f.differ && f.differ.length ? '<p class="small" style="margin-top:10px"><b>Forwarded paperwork disagrees with the saved answer on:</b> ' + f.differ.map(function (d) { return esc(d.label); }).join('; ') + '. The saved answer was kept.</p>' : '') +
+      (f.differ && f.differ.length ? '<div class="spread" style="margin-top:12px;padding:10px 12px;border:1px solid var(--gold);border-radius:8px;background:var(--wash)"><div class="small"><b>' + f.differ.length + ' suggested change' + (f.differ.length > 1 ? 's' : '') + ' from new paperwork</b> need' + (f.differ.length > 1 ? '' : 's') + ' an admin\'s OK: ' + f.differ.map(function (d) { return esc(d.label); }).join('; ') + '.</div><button class="btn sm gold" data-v="answers">Review in Answers</button></div>' : '') +
       '<div class="spread" style="margin-top:14px;border-top:1px solid var(--line-2);padding-top:12px"><div class="small">' + (f.supply_open ? '<b>Supplier forms are released</b> for the client to sign' + (f.supply_opened_by ? ' (opened by ' + esc(f.supply_opened_by) + (f.supply_opened_at ? ', ' + fmtDate(f.supply_opened_at) : '') + ')' : '') + '.'
         : '<b>Supplier forms are held</b>. The client already answers every supplier question in the questionnaire; release the forms for signing once we have shopped the requirement.') + '</div>' +
       (can ? '<button class="btn sm ' + (f.supply_open ? 'ghost' : '') + '" data-fsupply="' + (f.supply_open ? 0 : 1) + '">' + (f.supply_open ? 'Hold supplier forms' : 'Release supplier forms') + '</button>' : '') + '</div></section>';
@@ -345,9 +347,13 @@
       }).join('') + '</table><div class="row" style="margin-top:12px">' +
       (done ? '<button class="btn sm ghost" data-rescr="' + esc(k) + '">Start a new screening</button>' : '<button class="btn sm ghost" data-scrsave="' + esc(k) + '">Save draft</button><button class="btn sm" data-scrdone="' + esc(k) + '">Complete screening</button>') + '</div></section>';
   }
+  function answersView() { return '<div id="ans-host"></div>'; }
   function render() {
     if (!st.data) return;
-    root.innerHTML = frame({ matrix: matrix, forms: formsView, releases: releases, updates: updatesView, docs: docs, audit: audit }[st.view]());
+    root.innerHTML = frame({ matrix: matrix, forms: formsView, releases: releases, updates: updatesView, docs: docs, audit: audit, answers: answersView }[st.view]());
+    // The answers editor keeps its own state, so it lives in one element that survives desk re-renders.
+    var host = document.getElementById('ans-host');
+    if (host && window.HubAnswers) { st.ansEl = st.ansEl || document.createElement('div'); host.replaceWith(st.ansEl); window.HubAnswers.mount(st.ansEl, D.answers, toast, st.clientId); }
   }
   function load() { return D.data(st.clientId).then(function (d) { st.data = d; render(); }); }
   function run(p, ok) { return p.then(function () { if (ok) toast(ok); return load(); }).catch(function (e) { toast(e.message, true); }); }
