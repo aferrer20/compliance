@@ -84,8 +84,11 @@
   function needDocs() {
     if (!st.me) return 0;
     var req = {}; st.me.oems.forEach(function (o) { if (prefOf(o.id) === 'open') o.required_docs.forEach(function (k) { req[k] = 1; }); });
-    return Object.keys(req).filter(function (k) { if (isFormDoc(k) || WE_PREP[k]) return false; var x = currentDoc(k); return !x || x.status === 'rejected' || (x.expires_on && daysTo(x.expires_on) < 0); }).length;
+    return Object.keys(req).filter(function (k) { if (isFormDoc(k) || WE_PREP[k]) return false; var x = currentDoc(k); return !x || x.status === 'rejected' || (x.expires_on && daysTo(x.expires_on) < 0); }).length + supplyDocsOpen();
   }
+  // Supply partner checklist (Dec 23 2026): documents only the client has, needed before signing. After-deployment photos come later.
+  function supplyDocsOpen() { if (!st.me) return 0; return st.me.doc_types.filter(function (t) { if (!t.supply || t.later) return false; var x = currentDoc(t.key); return !x || x.status === 'rejected'; }).length; }
+  function openCount() { return qOpenCount() + supplyDocsOpen(); }
   // Our desk's review of the completed questionnaire is the buyer vetting (Dec 15 2026). One form for the buyer; this step is ours.
   function vetStep(me, vetOk, qOpen) {
     var t = 'Our desk reviews your completed file', fv = me.client.file_vetting, v = me.vetting;
@@ -106,10 +109,10 @@
       .concat(me.questionnaire ? [
       ['Answer their questions and submit your file', qOpen ? qOpen + ' item' + (qOpen > 1 ? 's' : '') + ' still needed. You can fill them in any order.' : sub ? 'Submitted ' + fmtDate(sub) + '.' : 'Every answer is in. Submit your file on the last page.', qDone, 'questionnaire'],
       vetStep(me, vetOk, qDone ? 0 : 1),
-      ['Sign each manufacturer\'s forms', qOpen && lockedForms().length ? lockedForms().length + ' form' + (lockedForms().length > 1 ? 's open' : ' opens') + ' for signing once your questionnaire is complete.' : toSign ? toSign + ' form' + (toSign > 1 ? 's' : '') + ' pre-filled and ready for your signature.' + (waitSite ? ' ' + waitSite + ' waiting on your data center.' : '') : (waitSite ? waitSite + ' waiting on your data center\'s signer.' : 'All signed.'), toSign === 0 && waitSite === 0, 'forms']] : [])
+      ['Sign each manufacturer\'s forms', openCount() && lockedForms().length ? lockedForms().length + ' form' + (lockedForms().length > 1 ? 's open' : ' opens') + ' for signing once your questions and documents are complete.' : toSign ? toSign + ' form' + (toSign > 1 ? 's' : '') + ' pre-filled and ready for your signature.' + (waitSite ? ' ' + waitSite + ' waiting on your data center.' : '') : (waitSite ? waitSite + ' waiting on your data center\'s signer.' : 'All signed.'), toSign === 0 && waitSite === 0, 'forms']] : [])
       .concat([
-      ['Upload the documents those manufacturers need', missing ? missing + ' still needed or out of date.' : 'Everything your manufacturers need is on file.', missing === 0 && open.length > 0, 'documents'],
-      ['Sign the release authorization', a ? 'Signed ' + fmtDate(a.signed_at) + ' by ' + a.signer_name + '. Valid until ' + fmtDate(a.valid_until) + '.' : me.questionnaire && qOpen ? 'Opens once your questionnaire is complete. We share nothing until you sign.' : 'Not signed yet. We share nothing until you sign.', !!a, 'authorize']
+      ['Upload your documents', missing ? missing + ' still needed or out of date.' : 'Everything your file needs is on file.', missing === 0 && open.length > 0, 'documents'],
+      ['Sign the release authorization', a ? 'Signed ' + fmtDate(a.signed_at) + ' by ' + a.signer_name + '. Valid until ' + fmtDate(a.valid_until) + '.' : me.questionnaire && openCount() ? 'Opens once your questions and documents are complete. We share nothing until you sign.' : 'Not signed yet. We share nothing until you sign.', !!a, 'authorize']
     ]).concat(me.questionnaire ? [] : [vetStep(me, vetOk, 1)]);
     var done = steps.filter(function (s) { return s[2]; }).length, pct = Math.round(done / steps.length * 100);
     var firstOpen = steps.findIndex(function (s) { return !s[2] && s[3] !== 'overview'; });   // the desk review is our step, not the client's
@@ -156,12 +159,12 @@
           if (t.ours && !(of && oursNeeded(of))) t = Object.assign({}, t, { ours: false, form: null,   // not needed on this file: a plain, optional upload
             note: of && of.when ? 'Only if you apply for credit terms in the last step of the questionnaire. We then prepare it from your answers for you to sign.' : '' });
           var x = currentDoc(t.key), need = required[t.key];
-          var badge = !x ? (weFill(t) ? '<span class="pill gold">We fill this</span>' : need ? '<span class="pill warn">Needed</span>' : '<span class="pill">Optional</span>')
+          var badge = !x ? (weFill(t) ? '<span class="pill gold">We fill this</span>' : t.supply && t.later ? '<span class="pill">After deployment</span>' : need || t.supply ? '<span class="pill warn">Needed</span>' : '<span class="pill">Optional</span>')
             : x.status === 'verified' ? (x.expires_on && daysTo(x.expires_on) < 0 ? '<span class="pill err">Expired</span>' : x.expires_on && daysTo(x.expires_on) <= 30 ? '<span class="pill warn">Renew soon</span>' : '<span class="pill ok"><span class="dot"></span>Verified</span>')
             : x.status === 'rejected' ? '<span class="pill err">Needs a new copy</span>' : '<span class="pill gold">In review</span>';
           return '<div class="doc"><div><div class="lab">' + esc(t.label) + '</div><div class="file">' +
             (!x && t.ours ? 'Nothing to upload. We prepare this from your questionnaire answers and you sign it in the forms tab. You can upload your own instead' + (need ? '. Needed by ' + esc(need.join(', ')) : '')
-            : !x && t.form ? 'Produced from your questionnaire answers and signed in the OEM forms tab' + (need ? '. Needed by ' + esc(need.join(', ')) : '') : !x && WE_PREP[t.key] ? 'Nothing to upload. We fill this form from your questionnaire answers when an OEM needs it, and you only sign it' + (need ? '. Needed by ' + esc(need.join(', ')) : '') : x ? esc(x.file_name) + ' · ' + fmtDate(x.uploaded_at) + (x.expires_on ? ' · valid to ' + fmtDate(x.expires_on) : '') + (x.review_note ? '<br><span style="color:var(--err)">' + esc(x.review_note) + '</span>' : '') : (need ? 'Needed by ' + esc(need.join(', ')) : t.note ? esc(t.note) : 'Upload if you have it')) +
+            : !x && t.form ? 'Produced from your questionnaire answers and signed in the OEM forms tab' + (need ? '. Needed by ' + esc(need.join(', ')) : '') : !x && WE_PREP[t.key] ? 'Nothing to upload. We fill this form from your questionnaire answers when an OEM needs it, and you only sign it' + (need ? '. Needed by ' + esc(need.join(', ')) : '') : x ? esc(x.file_name) + ' · ' + fmtDate(x.uploaded_at) + (x.expires_on ? ' · valid to ' + fmtDate(x.expires_on) : '') + (x.review_note ? '<br><span style="color:var(--err)">' + esc(x.review_note) + '</span>' : '') : (t.supply ? esc(t.note) : need ? 'Needed by ' + esc(need.join(', ')) : t.note ? esc(t.note) : 'Upload if you have it')) +
             '</div></div>' + badge + (t.ours ? '<div class="row"><button class="btn sm ghost" data-tab="forms">Review and sign</button>' + (canUpload() ? '<label class="drop">' + (x ? 'Replace' : 'Upload my own') + '<input type="file" data-up="' + esc(t.key) + '" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt"></label>' : '') + '</div>'
               : t.form ? '<button class="btn sm ghost" data-tab="forms">Sign in OEM forms</button>' : WE_PREP[t.key] ? '<span></span>' : canUpload() ? '<label class="drop">' + (x ? 'Replace' : 'Upload') + '<input type="file" data-up="' + esc(t.key) + '" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx,.xls,.xlsx,.csv,.txt"></label>' : '<span></span>') + '</div>';
         }).join('') + '</div>';
@@ -205,7 +208,7 @@
     if (a && A.step === 0) return '<section class="card">' + head + '<h2>Your authorization is active</h2>' + currentAuth(a) +
       (st.revoking ? '<div class="card" style="margin-top:16px;border-color:#EBC7C1"><h3>Withdraw this authorization?</h3><p class="sub">This stops all future releases straight away, including any package we have prepared but not sent. It does not recall what was already shared.</p><div class="field"><label for="why">Tell us briefly why</label><textarea id="why" rows="2"></textarea></div><div class="row"><button class="btn danger" data-a="revokego">Withdraw now</button><button class="btn ghost" data-a="revokeno">Keep it</button></div></div>'
         : '<div class="row" style="margin-top:16px"><button class="btn ghost" data-a="newauth">Sign an updated authorization</button><button class="btn danger" data-a="revoke">Withdraw authorization</button></div>') + '</section>';
-    if (me.questionnaire && qOpenCount() > 0) { var qn = qOpenCount(); return '<section class="card">' + head + '<h2>Finish your questionnaire first</h2><p class="sub">You sign once every question is answered, including the supplier and manufacturer questions, so what you authorize covers your complete file. ' + qn + ' item' + (qn > 1 ? 's are' : ' is') + ' still needed.</p>' + (a ? currentAuth(a) : '') + '<div class="row" style="margin-top:14px"><button class="btn" data-tab="questionnaire">Finish the questionnaire</button></div></section>'; }
+    if (me.questionnaire && openCount() > 0) { var qn = qOpenCount(), dn = supplyDocsOpen(); return '<section class="card">' + head + '<h2>' + (qn ? 'Finish your questionnaire first' : 'Upload your documents first') + '</h2><p class="sub">You sign once every question is answered and your documents are in, so what you authorize covers your complete file. ' + (qn ? qn + ' question' + (qn > 1 ? 's' : '') + (dn ? ' and ' : ' ') : '') + (dn ? dn + ' document' + (dn > 1 ? 's' : '') + ' ' : '') + 'still needed.</p>' + (a ? currentAuth(a) : '') + '<div class="row" style="margin-top:14px"><button class="btn" data-tab="' + (qn ? 'questionnaire' : 'documents') + '">' + (qn ? 'Finish the questionnaire' : 'Upload my documents') + '</button></div></section>'; }
     if (A.step === 0) A.step = 1;
     var open = me.oems.filter(function (o) { return prefOf(o.id) === 'open'; });
     if (!A.oems.length && A.step === 1) A.oems = open.map(function (o) { return o.id; });
@@ -295,7 +298,7 @@
   // Dec 23 2026: supply partner questions are asked up front with the rest, even while signing their forms waits on our desk.
   function wantedForms() { return (st.me.forms || []).filter(function (f) { return prefOf(f.oem_id) !== 'excluded' && (!isOurs(f) || oursNeeded(f)) && (f.oem_id == null || prefOf(f.oem_id) === 'open'); }); }
   // Nothing is signed until every supplier and manufacturer question is answered (Dec 23 2026). The server enforces it too.
-  function signLocked(f) { return !!f.locked || (qOpenCount() > 0 && ['ready', 'resign', 'waiting_site'].indexOf(f.status) >= 0); }
+  function signLocked(f) { return !!f.locked || (openCount() > 0 && ['ready', 'resign', 'waiting_site'].indexOf(f.status) >= 0); }
   function isBasic(q) { return q.stage === 'basic' || q.used_by.indexOf('basic') >= 0; }
   function neededQs() {   // basic KYC, our buyer vetting, the optional credit terms step, and what the picked manufacturers' forms use
     var keys = { basic: 1, vetting: 1, credit_terms: 1 }; wantedForms().forEach(function (f) { keys[f.key] = 1; });
@@ -449,8 +452,8 @@
         : isOurs(f) ? 'We prepared this from your answers. Open it, check it, and sign it here. Nothing to write or upload.'
         : f.stamp ? 'Needs your signature and company stamp. Sign it here, or download it, sign and stamp it, and upload the signed copy.' + (f.per_po ? ' Signed for each purchase order.' : '')
         : who + '.' + (f.per_po ? ' Signed for each purchase order.' : '');
-      if (signLocked(f) && !ex) return '<div class="form-row"><div><div class="lab">' + esc(f.title) + '</div><div class="small muted">Opens for signing once every question in your questionnaire is answered, including the supplier and manufacturer questions. Then you review it and sign once.</div></div><div class="fr-right"><span class="pill">Finish questionnaire first</span><div class="row">' +
-        (f.sample && f.signer === 'client' ? '<a class="btn sm ghost" href="' + esc(f.sample) + '" target="_blank" rel="noopener">Preview</a>' : '') + '<button class="btn sm" data-tab="questionnaire">Finish the questionnaire</button></div></div></div>';
+      if (signLocked(f) && !ex) return '<div class="form-row"><div><div class="lab">' + esc(f.title) + '</div><div class="small muted">Opens for signing once every question is answered, including the supplier and manufacturer questions, and your documents are uploaded. Then you review it and sign once.</div></div><div class="fr-right"><span class="pill">' + (qOpenCount() ? 'Finish questionnaire first' : 'Upload documents first') + '</span><div class="row">' +
+        (f.sample && f.signer === 'client' ? '<a class="btn sm ghost" href="' + esc(f.sample) + '" target="_blank" rel="noopener">Preview</a>' : '') + (qOpenCount() ? '<button class="btn sm" data-tab="questionnaire">Finish the questionnaire</button>' : '<button class="btn sm" data-tab="documents">Upload my documents</button>') + '</div></div></div>';
       var t = typeOf(f), upOk = f.can_upload && t && canUpload() && !ex && f.status !== 'needs_answers' && f.status !== 'waiting_desk' && f.status !== 'signed';
       var btns = (f.sample && !ex && f.signer === 'client' ? '<a class="btn sm ghost" href="' + esc(f.sample) + '" target="_blank" rel="noopener">Open pre-filled form</a>' : '') +
         (f.download && !ex ? '<a class="btn sm ghost" href="' + esc(f.download) + '" rel="noopener">Download to sign</a>' : '') +
@@ -461,8 +464,8 @@
       var panel = st.signing && st.signing.key === f.key ? signPanel(f) : '';
       return '<div class="form-row"><div><div class="lab">' + esc(f.title) + '</div><div class="small muted">' + detail + '</div></div><div class="fr-right">' + pill + '<div class="row">' + btns + '</div></div></div>' + panel;
     }
-    var qn = qOpenCount();
-    return (qn ? '<div class="note pend"><b>Answer everything first, then sign.</b> ' + qn + ' questionnaire item' + (qn > 1 ? 's are' : ' is') + ' still needed, including the supplier and manufacturer questions. Your forms open for signing as soon as every answer is in, so you sign each one once. <button class="btn sm ghost" data-tab="questionnaire">Finish the questionnaire</button></div>' : '') +
+    var qn = qOpenCount(), dn = supplyDocsOpen();
+    return (qn || dn ? '<div class="note pend"><b>Answer everything first, then sign.</b> ' + (qn ? qn + ' questionnaire item' + (qn > 1 ? 's' : '') + (dn ? ' and ' : ' ') : '') + (dn ? dn + ' document' + (dn > 1 ? 's' : '') + ' ' : '') + 'still needed. Your forms open for signing as soon as everything is in, so you sign each one once. <button class="btn sm ghost" data-tab="' + (qn ? 'questionnaire' : 'documents') + '">' + (qn ? 'Finish the questionnaire' : 'Upload my documents') + '</button></div>' : '') +
       '<section class="card"><div class="kicker">OEM forms</div><h2>Each OEM\'s own form, filled in from your answers</h2>' +
       '<p class="sub">Open the pre-filled form, check every answer, then sign it here. We never fill in a signature, date or stamp, and nobody at Chief Negotiators signs for you. Forms the data center signs, and forms that need your company stamp, can be downloaded pre-filled, signed outside the hub, and uploaded back into your file.</p></section>' +
       order.map(function (oid) {
